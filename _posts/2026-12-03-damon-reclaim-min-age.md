@@ -1,9 +1,9 @@
 ---
 layout: post
-title: "A min_age Bug in DAMON_RECLAIM"
+title: "Fixing a DAMON_RECLAIM min_age Bug in the Linux Kernel"
 date: 2026-12-03
 categories: [Linux, Memory, DAMON]
-description: "With interval auto-tuning on, DAMON_RECLAIM's 2-minute min_age turned into about 2.5 hours, so it reclaimed almost nothing. I sent a patch to use the age_ms filter. On vLLM CPU inference the same approach freed 1.8 GiB per server for 0.2% throughput."
+description: "Debugging a Linux DAMON_RECLAIM min_age bug. With the fix's approach, vLLM servers freed 1.8 GiB each for just 0.2% throughput loss."
 ---
 
 **2 minutes. That's what I set. The kernel waited about 2.5 hours.**
