@@ -8,6 +8,8 @@ description: "Quantizing llama.cpp's KV cache to 8 bits halved decode speed on a
 
 **I made the KV cache half the size. Decode got twice as slow.**
 
+> **Update, 20 December 2026:** I reran everything on a bare-metal 48-core Xeon 8488C, with five runs per number and hardware counters. The fixes hold up: decode is up to 2.3x faster there (2.4x on the VM below). [Part 2]({% post_url 2026-12-20-kv-cache-wall-cpu-part-2 %}) has the new numbers, answers the open questions at the end of this post, and asks what happens when you read less of the cache. The numbers below are the original pilot runs.
+
 On a 32-core Xeon, Qwen2.5-7B in llama.cpp decodes one sequence at 16K context at 16.4 tokens/s with an f16 KV cache. Quantize that cache to 8 bits and it drops to 8.2 tokens/s.
 
 That surprised me. CPU decoding is bound by memory bandwidth. Reading fewer bytes should help.
@@ -30,7 +32,7 @@ llama.cpp uses 8-bit (Q8_0) weights and an f16 or 8-bit cache. For several seque
 
 As a reference I also timed vLLM's CPU attention kernel (v0.35.0) on the same machine. It uses bf16 weights and a bf16 cache, and AMX. So it's the same model and machine, but different weight and cache formats and a different attention implementation. I use it to show what this machine can do, not as a like-for-like race.
 
-These are pilot runs. Restarts vary by up to 10%, so compare within a row. A fuller run on bare metal is next.
+These are pilot runs. Restarts vary by up to 10%, so compare within a row. A fuller run on bare metal is next. (Done: see [Part 2]({% post_url 2026-12-20-kv-cache-wall-cpu-part-2 %}).)
 
 ## How I measured KV bandwidth
 
@@ -53,12 +55,12 @@ For vLLM I called the attention kernel directly for all 28 layers and timed it.
 
 The weights are fine. They stream at about 194 GB/s, close to the STREAM reference. The cache is the problem.
 
-Wait, 208 GB/s is above STREAM's 188? STREAM's triad also writes. A read-only stream can go faster, and the weights reach 194. My read is that 208 is a read-only rate, not a broken measurement. The bare-metal run will measure read-only bandwidth directly.
+Wait, 208 GB/s is above STREAM's 188? STREAM's triad also writes. A read-only stream can go faster, and the weights reach 194. My read is that 208 is a read-only rate, not a broken measurement. The bare-metal run will measure read-only bandwidth directly. (It did: the bare-metal Xeon reads at up to 241 GB/s, so a read-only rate above STREAM's triad is expected.)
 
 ## Three sources of inefficiency
 
 1. Threads get whole heads: llama.cpp has a fast decode path that splits the KV range across threads and merges the partial results at the end. But it only runs for one sequence with an f16 or f32 cache. Quantized caches and batches of sequences fall back to giving each thread whole query heads. With one sequence that's 28 heads for 32 threads, so 4 threads sit idle and each of the others works through a full KV range alone.
-2. Grouped heads repeat the same work: Qwen2.5-7B uses grouped-query attention, where 7 query heads share each KV head. llama.cpp processes each query head on its own, so each KV row is loaded and converted separately by 7 heads. Some of those loads may hit in L2 or the last-level cache rather than DRAM. The bare-metal run will count actual memory traffic.
+2. Grouped heads repeat the same work: Qwen2.5-7B uses grouped-query attention, where 7 query heads share each KV head. llama.cpp processes each query head on its own, so each KV row is loaded and converted separately by 7 heads. Some of those loads may hit in L2 or the last-level cache rather than DRAM. The bare-metal run will count actual memory traffic. (It did: each KV byte comes from DRAM once. The repeated reads hit in cache, so the cost is computation, not traffic.)
 3. Per-row conversion: every f16 row is converted to f32 before the math, and quantized rows are dequantized. vLLM's kernel feeds bf16 into AMX tiles.
 
 ## Two fixes
@@ -117,7 +119,7 @@ One limit, which the RFC also says: neither fix covers the unified cache that `l
 
 ## What's next
 
-More in Part 2. Before that:
+[Part 2]({% post_url 2026-12-20-kv-cache-wall-cpu-part-2 %}) covers the first two items below. Before that:
 
 - A full run on a bare-metal Xeon: attention timed on its own, every thread count, hardware counters for the actual memory traffic, and repeated runs with confidence intervals.
 - Testing why vLLM is still 2x faster. A bf16 cache in llama.cpp and vLLM's kernel without AMX should tell.
