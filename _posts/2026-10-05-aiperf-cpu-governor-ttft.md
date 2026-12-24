@@ -3,13 +3,19 @@ layout: post
 title: "TTFT Doubled. The GPU Didn't Notice."
 date: 2026-10-05
 categories: [LLM, Inference, Benchmarking]
+search_title: "How the CPU governor doubled AIPerf TTFT on vLLM"
+description: "I changed the CPU governor. AIPerf measured 84 ms and then 167 ms to first token. The time vLLM spent on prefill barely moved."
+image: "/assets/img/share/aiperf-cpu-governor-ttft.png"
+image_alt: "84 → 167 ms · Time to first token in AIPerf"
+read_next: ["long-prompts-break-ttft-slo", "kv-cache-wall-cpu-part-3"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
-84 ms to 167 ms. That's what happened to time to first token (TTFT) when I changed one setting. It wasn't a GPU setting. It was the CPU frequency governor.
+I changed the CPU frequency governor from `performance` to `powersave`. Time to first token (TTFT) went from 84 ms to 167 ms.
 
-Same vLLM endpoint, same model, same [AIPerf](https://github.com/ai-dynamo/aiperf) command. The only change was switching the governor from `performance` to `powersave`. Decode speed didn't move. vLLM's own prefill time didn't get worse. Client TTFT almost doubled anyway.
+Same vLLM endpoint, same model, same [AIPerf](https://github.com/ai-dynamo/aiperf) command. Decode speed didn't move. And vLLM took about the same time to prefill the prompt.
 
-Here's the catch. AIPerf's TTFT and its `effective_*` and `active_*` metrics are measured from the client. They include all the CPU work between "send the request" and "first token arrives": the AIPerf worker, HTTP, vLLM's API server, tokenization. That isn't GPU prefill. Read them as GPU prefill and a slow CPU will mislead you.
+AIPerf's TTFT and its `effective_*` and `active_*` metrics are measured from the client. They include all the CPU work between "send the request" and "first token arrives": the AIPerf worker, HTTP, vLLM's API server, tokenization. That isn't GPU prefill. Read them as GPU prefill and a slow CPU will mislead you.
 
 ## Setup
 
@@ -123,8 +129,6 @@ Both runs reached 32 in flight and stayed there for 97–98% of the run. The dif
 
 ## What I do now
 
-1. Run the AIPerf host on `performance` for any GPU or engine read. `schedutil` is probably fine, but I haven't measured it. Never `powersave`.
+1. Run the AIPerf host on `performance` for any GPU or engine read. `schedutil` is probably fine, but I haven't measured it. I wouldn't use `powersave` for this comparison.
 2. For engine prefill and queue time, use `server_metrics`, not client TTFT or `effective_prefill_concurrency`.
 3. When TTFT moves, check ITL and server-side prefill before blaming the GPU. If those are flat, look at the CPU.
-
-Same GPU, same work, twice the TTFT. Check the governor.

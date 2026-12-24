@@ -1,0 +1,20 @@
+---
+layout: default
+title: Topics
+search_title: CPU inference, benchmarking, Linux memory and other topics
+schema_type: CollectionPage
+description: Browse my notes on LLM inference, model internals, Linux memory management, benchmarking and money.
+permalink: /topics/
+---
+<section class="page-index">
+  <header class="page-header">
+    <a class="back-link" href="/blog/">← All posts</a>
+    <h1>Topics</h1>
+  </header>
+  {% for group in site.data.topics %}
+    <a class="topic-entry" href="/topics/{{ group.key }}/">
+      <h2>{{ group.title }} <span>{{ group.posts.size }} posts →</span></h2>
+      <p>{{ group.description }}</p>
+    </a>
+  {% endfor %}
+</section>

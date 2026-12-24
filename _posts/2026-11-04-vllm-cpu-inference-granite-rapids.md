@@ -3,32 +3,23 @@ layout: post
 title: "620 Tokens per Second, No GPU. Tuning vLLM on CPUs"
 date: 2026-11-04
 categories: [LLM, Inference, Benchmarking]
-description: "Ten vLLM runs serving a 3B model on 32 Granite Rapids vCPUs: what moved tail TTFT (KV cache size, prompt chunking, sequence limits, core 0) and what didn't."
+search_title: "Tuning vLLM CPU inference on Intel Granite Rapids"
+description: "Ten vLLM runs on 32 vCPUs. I changed the KV cache, prompt chunking, sequence limits and thread placement, then checked P95 time to first token."
+image: "/assets/img/share/vllm-cpu-inference-granite-rapids.png"
+image_alt: "620 tokens/s · 32 vCPUs and 128 concurrent users"
+read_next: ["hugepages-cpu-inference", "vllm-cpu-backend-bugs"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
-**32 vCPUs, 128 concurrent users, one 3B model, and 620 output tokens/sec.** That's what I achieved running vLLM on an Intel Xeon 6 (Granite Rapids) CPU.
+I got 620 output tokens/s running a 3B model on 32 Granite Rapids vCPUs. That's with 128 concurrent users in vLLM.
 
-I wanted to understand how much tuning vLLM's arguments and environment variables could improve CPU inference performance compared to the default configuration.
+Divide 620 by 128. That's less than 5 tokens/s per user. And P95 time to first token (TTFT) was 4.7 seconds. For chat I'd stick to 64 users.
 
-The workload was about 2,048 input tokens and 256 output tokens, tested at 64 and 128 concurrent users.
+At 64 users I actually lost throughput tuning vLLM. The defaults gave me 581 tokens/s. With the settings I tried I got 548 to 554. But P95 TTFT went from 2 seconds to 1.6–1.8 seconds.
 
-**Did tuning help? Yes, but mostly with latency, not throughput.**
+I ran the same workload throughout, about 2,048 input tokens and 256 output tokens per request. For summarization I could live with 128 users. 95% of those requests finished in about 31 seconds.
 
-At 64 users, the default configuration delivered 581 tokens/sec, while the tuned configurations achieved 548–554 tokens/sec. However, P95 time to first token (TTFT) improved from 2.0 seconds to 1.6–1.8 seconds.
-
-At 128 users, the tuned setup reached 620 tokens/sec with zero failed requests.
-
-**Is that good enough? It depends on the workload.**
-
-For summarization, yes. At 128 users, 95% of requests completed within roughly 31 seconds. Since users typically wait for the complete summary, TTFT matters less.
-
-For interactive chat, 128 users is too much. P95 TTFT reached 4.7 seconds, with fewer than 5 output tokens/sec per user. For chat, I'd stick to 64 concurrent users.
-
-**What did I learn from 10 benchmark runs?**
-
-Most improvements came from avoiding bad configurations. Reducing the prompt processing batch size, allowing too many concurrent sequences, or assigning an OpenMP thread to core 0 increased P95 TTFT by 60–90%. Properly sizing the KV cache reduced it by around 20%, while one commonly recommended OpenMP setting barely made a difference.
-
-**The biggest takeaway:** CPU inference tuning isn't always about maximizing throughput. Sometimes, the real improvement is reducing tail latency while giving up about 5% throughput.
+The biggest differences in the 10 runs came from how much room I gave the KV cache, how I split the prompt and which cores the threads ran on.
 
 > **Update, 14 Nov 2026:** The `KMP_BLOCKTIME=0` in this post never reached the process that runs the model. When vLLM binds threads to CPUs, which it did in every run here, v0.20.0 writes its own `KMP_BLOCKTIME=1`, `KMP_AFFINITY` and `OMP_NUM_THREADS` into the worker, whatever you export. So the "blocktime 0" in RUN-07, 09 and 10 was really 1 ms, the same as every other run, and section 4 compares a config with itself. The other findings don't depend on it. Details in [the follow-up post]({% post_url 2026-11-14-vllm-cpu-backend-bugs %}).
 
@@ -91,7 +82,7 @@ The clean comparison is RUN-02 vs RUN-05. Same everything, except batched tokens
 
 RUN-03 (1024, two slices) landed in the same place, 2,919 ms. It also changed seqs to 128, so I don't treat it as a clean data point.
 
-Why? My read: every engine step on the CPU is a set of OpenMP parallel regions with barriers, and AMX GEMMs that are most efficient on big tiles. Four steps of 512 tokens pay that fixed cost four times and run smaller matrices each time. I didn't profile this, so treat it as a hypothesis.
+My read is that every engine step on the CPU is a set of OpenMP parallel regions with barriers, and AMX GEMMs that are most efficient on big tiles. Four steps of 512 tokens pay that fixed cost four times and run smaller matrices each time. I didn't profile this, so treat it as a hypothesis.
 
 ## 3. Don't let in more sequences than you can serve
 
@@ -101,7 +92,7 @@ A lot. P95 TTFT 1,605 → 3,054 ms (+90%).
 
 I don't have a good explanation for this one. With 64 users, a cap of 256 shouldn't let more than 64 in at once. But that's what the run showed, so I set `max-num-seqs` to my real concurrency and moved on.
 
-## 4. KMP_BLOCKTIME=0 is not the hero
+<h2 id="4-kmp_blocktime0-is-not-the-hero">4. Both runs used the same KMP_BLOCKTIME</h2>
 
 Intel OpenMP keeps worker threads spinning for a while after a parallel region ends (`KMP_BLOCKTIME`, 200 ms by default), so they're ready for the next one. In a pod with a hard 32-vCPU quota, that spinning eats into the same quota the HTTP server and the asyncio loop need. Setting it to 0 makes workers sleep right away.
 
@@ -129,7 +120,7 @@ Throughput didn't move (553 vs 553 tok/s). P95 TTFT went from 1,816 ms to 2,967 
 
 What was vLLM doing on its own? With the default `auto`, it had put the threads on CPUs 64–94. Those are the SMT siblings of 0–30, still socket 0.
 
-The difference is core 0. My read: on Linux, CPU 0 is where a lot of housekeeping lands: timer ticks, network softirqs (`ksoftirqd`), containerd I/O. Put one OpenMP worker there and every time it gets interrupted, the other 30 wait for it at the next barrier. One slow thread sets the pace for the whole GEMM.
+My guess is CPU 0. On Linux a lot of housekeeping can land on CPU 0, including timer ticks, network softirqs (`ksoftirqd`), containerd I/O. Put one OpenMP worker there and every time it gets interrupted, the other 30 wait for it at the next barrier. One slow thread sets the pace for the whole GEMM.
 
 I didn't check `/proc/interrupts` to confirm it, so this is the likely cause, not a measured one. But the +63% is measured.
 
@@ -212,5 +203,3 @@ Plus a `nodeSelector` on `feature.node.kubernetes.io/cpu-cpuid.AMXBF16: "true"` 
 3. `max-num-seqs` equal to real concurrency: 256 on 32 cores doubled P95 TTFT.
 4. No threads on CPU 0: leave binding to vLLM, or exclude 0 yourself.
 5. Repeat runs: some of these deltas (`KMP_BLOCKTIME`) are inside what one run can tell you.
-
-A 3B model on 32 CPU cores, 64 users, under 2 seconds at P95. Just don't put a thread on core 0.

@@ -1,15 +1,16 @@
 ---
 layout: null
+sitemap: false
 title: About
 permalink: /about/
 ---
 
-<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="refresh" content="0; url=/#about">
-    <title>Redirecting...</title>
+    <link rel="canonical" href="{{ site.public_origin }}/">
+    <title>About Arijit Desai</title>
     <script>
         window.location.href = "/#about";
     </script>

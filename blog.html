@@ -1,6 +1,8 @@
 ---
 layout: default
 title: Blog
+search_title: LLM inference, Linux and performance benchmarks
+schema_type: CollectionPage
 permalink: /blog/
 description: "Notes on LLM inference, performance engineering and whatever else I'm trying to understand."
 ---
@@ -9,7 +11,7 @@ description: "Notes on LLM inference, performance engineering and whatever else 
   <header class="blog-header">
     <h1>Blog</h1>
     <p class="blog-lede">Notes on LLM inference, performance engineering and whatever else I'm trying to understand.</p>
-    <p class="blog-sub">{{ site.posts.size }} posts &middot; <a href="{{ '/feed.xml' | relative_url }}">RSS</a></p>
+    <p class="blog-sub"><a href="/topics/">Browse by topic</a> &middot; <a href="/research/kv-cache-wall/">KV cache research</a> &middot; {{ site.posts.size }} posts &middot; <a href="{{ '/feed.xml' | relative_url }}">RSS</a></p>
   </header>
 
   {% assign by_year = site.posts | group_by_exp: "post", "post.date | date: '%Y'" %}

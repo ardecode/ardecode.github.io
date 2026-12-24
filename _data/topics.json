@@ -1,0 +1,57 @@
+[
+  {
+    "key": "cpu-inference",
+    "title": "CPU inference",
+    "description": "I ran vLLM and llama.cpp on Xeons. These are the settings I changed, the code I ended up reading and what I measured with each change.",
+    "posts": [
+      "vllm-cpu-inference-granite-rapids",
+      "vllm-cpu-backend-bugs",
+      "hugepages-cpu-inference",
+      "kv-cache-wall-cpu",
+      "kv-cache-wall-cpu-part-2",
+      "kv-cache-wall-cpu-part-3",
+      "kv-cache-wall-cpu-part-4"
+    ]
+  },
+  {
+    "key": "benchmarking",
+    "title": "Benchmarking",
+    "description": "AIPerf said time to first token had doubled. vLLM showed almost no change in prefill. I wrote down where I put the timers and what each one measured.",
+    "posts": [
+      "aiperf-cpu-governor-ttft",
+      "long-prompts-break-ttft-slo",
+      "kv-cache-wall-cpu-part-3",
+      "vllm-cpu-inference-granite-rapids"
+    ]
+  },
+  {
+    "key": "linux-memory",
+    "title": "Linux memory management",
+    "description": "I tried hugepages, looked at how vLLM counts page cache and tracked down why a two-minute DAMON setting took two and a half hours.",
+    "posts": [
+      "damon-reclaim-min-age",
+      "hugepages-cpu-inference",
+      "vllm-cpu-backend-bugs"
+    ]
+  },
+  {
+    "key": "transformers",
+    "title": "Transformers",
+    "description": "I started with two tokens in GPT-2. Then I tried to follow the work through attention, the feed-forward layer and the KV cache.",
+    "posts": [
+      "life-of-a-token",
+      "transformer-moe-exploration",
+      "kv-cache-wall-cpu",
+      "kv-cache-wall-cpu-part-4"
+    ]
+  },
+  {
+    "key": "money",
+    "title": "Money and markets",
+    "description": "Two calculations I wanted to check. One was about selling 10 shares. The other was about converting a trillion US dollars into Taiwan dollars.",
+    "posts": [
+      "robinhood-tax-lots",
+      "taiwan-currency-strength-usd-impact"
+    ]
+  }
+]

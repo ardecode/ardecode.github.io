@@ -3,11 +3,17 @@ layout: post
 title: "The Life of a Token in GPT"
 date: 2025-05-02 12:00:00 -0000
 categories: [GPT, Transformers, NLP]
+search_title: "GPT-2 tokenization, attention and next-token prediction"
+description: "I followed two tokens through GPT-2, from the token IDs for Hello world to 50,257 scores for the next token."
+image: "/assets/img/share/life-of-a-token.png"
+image_alt: "2 tokens · 50,257 scores for the next one"
+read_next: ["transformer-moe-exploration", "kv-cache-wall-cpu"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
-Type "Hello world" into GPT-2 and it gives you back one token. Just one. Everything else you see is that same step running in a loop.
+I type `Hello world` into GPT-2. For the next token I get 50,257 scores, one for every token in its vocabulary.
 
-I kept reading about attention heads and MoE layers without having the full path in my head, so I wrote it down end to end. GPT-2 small is the example throughout because the numbers are small enough to hold on to: a 50,257-token vocabulary, 768-dimensional embeddings, 12 layers and a 1,024-token context.
+I wanted to follow those two words through the model. I'm using GPT-2 small here. It has 12 layers, 768 numbers per embedding and a context of 1,024 tokens.
 
 ## 1. Text to tokens
 
@@ -50,12 +56,12 @@ For generation, only the logits at the last position matter. That's the model's 
 
 Softmax turns the logits into probabilities. Then you pick one.
 
-Always picking the highest (greedy decoding) is the simplest option, but it gets repetitive. Usually the next token is sampled instead, with temperature, top-k or top-p deciding how adventurous it gets.
+Always picking the highest (greedy decoding) is the simplest option, but it gets repetitive. Usually the next token is sampled instead, with temperature, top-k or top-p deciding which tokens are likely to get picked.
 
 ## 8. Do it again
 
 Append the new token and run the whole thing again. Stop at an end-of-text token or a length limit.
 
-This is the part I actually care about. Every generated token is a full pass through all 12 layers. Done naively, you'd recompute attention over the whole prefix every single time. The KV cache stores the keys and values from earlier tokens so each step only does the work for the new one. That's also why inference splits into prefill (the whole prompt in one go, compute-bound) and decode (one token at a time, memory-bound). Different post.
+Each new token goes through all 12 layers. The keys and values for `Hello` and ` world` haven't changed, so I can keep those and use them again. That's the KV cache.
 
-Text in, one token out, repeat.
+The longer the conversation, the more of that cache I have to read to generate just one more token.

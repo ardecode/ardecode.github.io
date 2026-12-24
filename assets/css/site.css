@@ -486,3 +486,26 @@ a { color: inherit; }
 .highlight .nv, .highlight .vg, .highlight .vi { color: #ffa657; }
 .highlight .se, .highlight .si { color: #79c0ff; }
 .highlight .p { color: #e6e6e6; }
+
+/* Research, bylines and the topic index */
+.topic-entry { display:block; padding:1.55rem 0; border-top:1px solid var(--line); text-decoration:none; }
+.topic-entry h2 { font-size:1.4rem; line-height:1.3; letter-spacing:-.02em; }
+.topic-entry h2 span { display:inline-block; font: .82rem var(--mono); color:var(--gray); margin-left:.45rem; }
+.topic-entry p, .topic-entry .detail { display:block; margin-top:.5rem; color:#505050; font-weight:400; max-width:68ch; }
+.topic-entry:hover h2, .topic-entry:hover strong, .related a:hover, .post-meta a:hover { text-decoration:underline; }
+.post-content a.topic-entry { text-decoration:none; margin:0; color:var(--black); }
+.post-content [id], .post-header { scroll-margin-top:6rem; }
+.post-meta { line-height:1.9; }
+.related { border-top:1px solid var(--line); margin-top:3rem; padding-top:1.5rem; }
+.related h2 { font-size:1.15rem; margin-bottom:.5rem; }
+.related a { display:block; padding:.3rem 0; }
+.tag.topic-link { text-decoration:none; }
+.tag.topic-link:hover { text-decoration:underline; }
+.post, .topic-entry, .blog-index, .page-index { overflow-wrap:anywhere; }
+.post pre { overflow-wrap:normal; }
+@media (max-width:768px) {
+  .site-nav { padding:.85rem 1.1rem; }
+  .nav-inner { flex-wrap:wrap; gap:.45rem; }
+  .site-nav .nav-links { display:flex; flex-wrap:wrap; gap:.32rem .78rem; }
+  .site-nav .nav-links a { margin:0; font-size:.82rem; }
+}

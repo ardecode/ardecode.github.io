@@ -3,10 +3,15 @@ layout: post
 title: "The KV Cache Wall, Part 1: I Halved the KV Cache. Decode Got Twice as Slow."
 date: 2026-12-18
 categories: [LLM, Inference, llama.cpp]
-description: "llama.cpp has 28 query heads to give 48 threads. So I ran it with 28 threads. Changing who reads which tokens still made attention almost 3x faster."
 kv_part: 1
 kv_label: "Why a smaller KV cache made decode slower"
 excerpt: "I cut the size of the KV cache roughly in half. Decode got twice as slow."
+search_title: "Why q8_0 KV cache slowed llama.cpp CPU inference"
+description: "At 16K, switching from f16 to q8_0 cut decode from 16.4 to 8.2 tokens/s. I traced the difference to how llama.cpp divides the work."
+image: "/assets/img/share/kv-cache-wall-cpu.png"
+image_alt: "16.4 → 8.2 · Tokens/s after I switched to an 8-bit cache"
+read_next: ["life-of-a-token", "vllm-cpu-inference-granite-rapids"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
 {% include kv-series.html %}
@@ -70,7 +75,7 @@ Qwen2.5-7B has 28 query heads but only 4 KV heads. Every 7 query heads use the s
 
 With an 8-bit cache the original code gives each thread a whole query head. That thread goes through all 16K tokens for that head.
 
-28 heads, 48 threads. What are the other 20 doing?
+28 heads. 48 threads. That leaves 20 threads with no head to work on.
 
 Here's the condition I used for Fix A, leaving out the switch I use to go back to the original code.
 
@@ -98,13 +103,11 @@ I timed attention on its own across all 28 layers. With the 8-bit cache it went 
 
 Wait a minute. Say all 48 threads do as much work per second as each of the 28 was doing earlier. That's 48/28 = 1.71x.
 
-Where did the rest come from?
-
-So I ran it with 28 threads.
+So I ran it with exactly 28 threads. One thread per head.
 
 ## Same 28 threads, same amount of work
 
-I wanted to change just one thing. Which thread does which piece of work?
+This time I kept the amount of work fixed and changed which thread did it.
 
 I divided the 16K tokens into 128 ranges of 128 tokens each. For every layer I now have 28 heads x 128 ranges = 3,584 pieces of work. Same computation for each piece, same code to put the results back together.
 
@@ -137,9 +140,7 @@ And 7 query heads use the same KV head. So when I finish using a row for one que
 
 That's my read of the counters. L2 misses fell 94%. Reads from DRAM fell only 16%.
 
-So why not give each thread a bigger range?
-
-I tried 4,096 tokens. That's 4.25 MiB again and now I have only 4 ranges to hand out to 28 threads. Attention took 167.9 ms. Giving each thread a whole head took 82.9 ms.
+I also tried increasing the range from 128 to 4,096 tokens. That's 4.25 MiB again and now I have only 4 ranges to hand out to 28 threads. Attention took 167.9 ms. Giving each thread a whole head took 82.9 ms.
 
 Twice as slow again.
 
@@ -155,6 +156,6 @@ I also ran vLLM's CPU attention kernel on the same machine. Same 16 sequences, s
 
 177 ms.
 
-[What was I doing for the other 323 ms?]({% post_url 2026-12-20-kv-cache-wall-cpu-part-2 %})
+[I still had 323 ms to account for.]({% post_url 2026-12-20-kv-cache-wall-cpu-part-2 %})
 
 {% include kv-links.html %}

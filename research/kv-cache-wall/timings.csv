@@ -1,0 +1,8 @@
+comparison,implementation,streams,context_tokens,step_ms,scope
+dense,stock,16,32768,1432.13,steady decode
+dense,Fix A,16,32768,696.02,steady decode
+dense,Fix A + B,16,32768,261.34,steady decode
+registers,shared buffers,16,32768,268.24,steady decode
+registers,registers,16,32768,222.37,steady decode
+selection,registers dense,16,32768,222.37,steady decode
+selection,registers selective,16,32768,82.78,steady decode excluding initial index build

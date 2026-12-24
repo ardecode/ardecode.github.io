@@ -4,7 +4,7 @@
 
 - title: "MCP Server for NetBox"
   featured: true
-  summary: "NetBox has all the datacenter data. This MCP server lets Claude query it, so you can ask about clusters, devices, interfaces or IPs in plain English instead of clicking through the UI."
+  summary: "I can ask Claude which IPs are assigned to an interface. The MCP server looks them up in NetBox."
   features:
     - "Exposes NetBox to Claude through the Model Context Protocol"
     - "Covers clusters, devices, IPs, interfaces and config data"
@@ -16,7 +16,7 @@
 
 - title: "The India Brief"
   featured: true
-  summary: "A daily podcast on Indian news that runs on its own. It scrapes Indian news sites, scores the stories, picks the top ones across politics, business, tech and sports, and turns them into a conversation with NotebookLM. Then it goes up on Spotify."
+  summary: "I built a daily podcast for Indian news. A script picks stories from several outlets. NotebookLM turns them into an episode and the script publishes it to Spotify."
   features:
     - "Scrapers for several Indian news outlets"
     - "Categorizes and scores articles to pick the day's top stories"
@@ -28,7 +28,7 @@
       url: "https://open.spotify.com/show/1fQMe3YRzi6n8L8DQoiY0T"
 
 - title: "Sanchaari: Transparent AI Assistant"
-  summary: "Most assistants just give you an answer. Sanchaari also shows how it got there, step by step, so you can see how the LLM reasons through each request."
+  summary: "I wanted to see what the assistant did between my question and its answer. Sanchaari shows the steps alongside the response."
   features:
     - "Shows the LLM's reasoning for every task"
     - "Calculations, Wikipedia search, world time, stock prices (Alpha Vantage), definitions, news and translation"
@@ -41,7 +41,7 @@
       url: "https://github.com/ardecode/sanchaari"
 
 - title: "Safar: Ride Sharing Platform"
-  summary: "A ride-sharing app that connects drivers with passengers."
+  summary: "A ride-sharing app for drivers and passengers."
   features:
     - "Live location tracking and maps"
     - "In-app chat between rider and driver"
@@ -53,7 +53,7 @@
       url: "https://www.safarsaathi.com/"
 
 - title: "StockAverager: Portfolio Calculator"
-  summary: "If I buy more shares at this price, what's my new average? And what's my profit or loss if the price moves? This answers both, with live prices."
+  summary: "I enter how many more shares I'm thinking of buying. It shows my new average cost and what I'd make or lose at different prices."
   features:
     - "Live prices from the Yahoo Finance API"
     - "New average price from what you hold plus what you plan to buy"
@@ -68,7 +68,7 @@
 
 - title: "AP Elections 2024 Analytics Dashboard"
   featured: true
-  summary: "A Grafana dashboard on the 2024 Andhra Pradesh Assembly Elections, backed by PostgreSQL. Voting patterns, candidates and constituency results across every district of AP."
+  summary: "I put the 2024 Andhra Pradesh Assembly results in PostgreSQL so I could compare constituencies, candidates and districts in Grafana."
   features:
     - "EVM vs postal ballots across all 175 constituencies, by party and region"
     - "Closest contests (top 10 margins), seat share by region and party performance"
@@ -82,7 +82,7 @@
       url: "https://github.com/ardecode/Andhra-Pradesh-2024-Assembly-Elections"
 
 - title: "Nutanix Bible Chatbot"
-  summary: "Ask questions about Nutanix and get answers pulled from the Nutanix Bible. It's a RAG chatbot on Claude 3.5 Sonnet, hosted on Hugging Face Spaces."
+  summary: "I used Claude 3.5 Sonnet to answer questions from the Nutanix Bible. The app runs on Hugging Face Spaces."
   features:
     - "Retrieves the relevant passages before answering (RAG)"
     - "Claude 3.5 Sonnet writes the answer"

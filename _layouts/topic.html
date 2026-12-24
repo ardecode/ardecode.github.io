@@ -1,0 +1,16 @@
+---
+layout: default
+---
+{% assign group = site.data.topics | where: "key", page.topic | first %}
+<section class="page-index">
+  <header class="page-header">
+    <a class="back-link" href="/topics/">← All topics</a>
+    <h1>{{ page.title }}</h1>
+    <p class="page-lede">{{ page.description }}</p>
+    {% if group.posts contains 'kv-cache-wall-cpu' %}<p class="page-sub"><a href="/research/kv-cache-wall/">KV cache experiments and results →</a></p>{% endif %}
+  </header>
+  {% for slug in group.posts %}
+    {% assign item = site.posts | where: "slug", slug | first %}
+    <a class="topic-entry" href="{{ item.url }}"><h2>{{ item.title | escape }}</h2><p>{{ item.description | escape }}</p></a>
+  {% endfor %}
+</section>

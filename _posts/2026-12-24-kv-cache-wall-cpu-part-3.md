@@ -3,10 +3,15 @@ layout: post
 title: "The KV Cache Wall, Part 3: The Benchmark That Was Wrong 20 Times in a Row"
 date: 2026-12-24 03:00:00 -0800
 categories: [LLM, Inference, llama.cpp]
-description: "Which KV cache should I use in llama.cpp? I timed f16 and 8-bit attention on two Xeons at 8K and 16K. The answer changed every time I put the kernel back into the model."
 kv_part: 3
 kv_label: "When the benchmark gets it wrong"
 excerpt: "I ran 20 pairs of tests, f16 against an 8-bit KV cache. Time attention on its own and 8-bit wins all 20. Run the model and f16 wins all 20."
+search_title: "Why llama.cpp benchmarks picked the slower KV cache format"
+description: "I timed f16 and q8_0 on two Xeons at 8K and 16K. In all 20 pairs the faster kernel in isolation gave me slower decode in llama.cpp."
+image: "/assets/img/share/kv-cache-wall-cpu-part-3.png"
+image_alt: "20 out of 20 · How often the benchmark picked the slower format"
+read_next: ["aiperf-cpu-governor-ttft", "long-prompts-break-ttft-slo"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
 {% include kv-series.html %}
@@ -23,8 +28,6 @@ Or I can allocate the keys and values, give the kernel a query and call it direc
 
 That's how I timed the changes in [Part 2]({% post_url 2026-12-20-kv-cache-wall-cpu-part-2 %}).
 
-How good was it at telling me what I'd save in the model?
-
 I took the last change from Part 2, where I got rid of the temporary buffers. Same Qwen2.5-7B, 16 sequences of 32K tokens each, f16 KV cache, 48 cores on a Xeon 8488C.
 
 | What I timed | Time saved per step |
@@ -33,7 +36,7 @@ I took the last change from Part 2, where I got rid of the temporary buffers. Sa
 | Attention inside llama.cpp | 44.57 ms |
 | The whole decode step | 45.87 ms |
 
-I'd be quite happy if I could get within 4 ms of the answer without having to load the model.
+I was off by less than 4 ms. I figured I could use the same benchmark to pick a KV cache format.
 
 ## f16 or 8-bit?
 
@@ -73,7 +76,7 @@ Look at the orange line. 18.68 ms to 19.05 ms. I was off by less than half a mil
 
 For f16 I was off by more than 10 ms.
 
-So where did I lose the 12 ms? Almost all of it was in the attention calls themselves.
+That's 11 of the 12 ms accounted for just by timing attention inside the model.
 
 ## Two machines, two context lengths
 
@@ -90,7 +93,7 @@ In each of the 20 pairs, 8-bit won in isolation. In each of the same 20 pairs, f
 
 ## Replaying the same step
 
-I was making up the queries, keys and values. What if I used the actual ones?
+One difference was obvious. I was making up the queries, keys and values.
 
 I'd already matched the padded cache dimensions in llama.cpp and masked out the unused positions. On the second machine I captured the queries, keys, values and masks midway through decode. I even kept the same offsets within the memory pages when I replayed them.
 
@@ -110,7 +113,7 @@ I tried two more things.
 | Read another 128 MiB between layers | 20.90 ms | 17.92 ms |
 | Keep each KV head contiguous | 19.24 ms | 16.07 ms |
 
-Why the extra 128 MiB? In the model, between two attention calls, the CPU goes off and reads weights and does quite a bit of other work. In my benchmark it goes straight to the next layer's attention.
+In the model, between two attention calls, the CPU goes off and reads weights and does quite a bit of other work. In my benchmark it goes straight to the next layer's attention.
 
 I thought the extra reads in between might be enough to change the result. They weren't. Neither was changing the layout. Same story at 8K.
 
@@ -124,7 +127,7 @@ If I'm changing a loop in the attention kernel, I'll still time it on its own. I
 
 If I'm picking a KV cache format for this setup, I'll load the model and run 64 decode steps with each. And I'll leave the timers around attention turned off.
 
-Would I use f16 everywhere? I wouldn't go that far. I had Fix A on and Fix B off. Change the implementation and I'd run the comparison again.
+This was with Fix A on and Fix B off. Change the implementation and I'd run the comparison again.
 
 On these two boxes, going by the kernel benchmark would have cost me 2.9 to 7.5% per step.
 

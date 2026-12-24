@@ -67,3 +67,17 @@ exclude:
   - CLAUDE.md
   - _bench/
   - .claude/
+
+author: Arijit Desai
+public_origin: "https://ardecode.github.io"
+profile_links:
+  - https://github.com/ardecode
+  - https://linkedin.com/in/arijitdesai
+  - https://twitter.com/ardecode
+# Public verification values only, after registering the site.
+google_site_verification:
+bing_site_verification:
+# Set these as the research materials become public.
+kv_paper_url:
+kv_repo_url:
+kv_doi:

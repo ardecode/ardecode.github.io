@@ -3,10 +3,15 @@ layout: post
 title: "The KV Cache Wall, Part 2: Closing an 8.4x Gap Between llama.cpp and vLLM"
 date: 2026-12-20
 categories: [LLM, Inference, llama.cpp]
-description: "llama.cpp took 1,492 ms to run attention. vLLM took 177 ms. I got llama.cpp down to 183 ms reading the same 30 GB of f16 KV cache."
 kv_part: 2
 kv_label: "Closing the gap with vLLM"
 excerpt: "1,492 ms in llama.cpp. 177 ms in vLLM. Both doing f16 attention."
+search_title: "Optimizing llama.cpp CPU attention against vLLM on Xeon"
+description: "I got f16 attention from 1,492 ms down to 183 ms on a 48-core Xeon. vLLM took 177 ms on the same 16 sequences of 32K tokens."
+image: "/assets/img/share/kv-cache-wall-cpu-part-2.png"
+image_alt: "1,492 → 183 ms · CPU attention in llama.cpp at 16 × 32K"
+read_next: ["vllm-cpu-inference-granite-rapids", "hugepages-cpu-inference"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
 {% include kv-series.html %}
@@ -17,7 +22,7 @@ Same 48-core Xeon 8488C, same 16 sequences of 32K tokens each, same 30 GB of f16
 
 In [Part 1]({% post_url 2026-12-18-kv-cache-wall-cpu %}) I changed how llama.cpp splits the work across threads. That got me down to 500 ms.
 
-Is the difference AMX? The 177 ms is for f16. I'll get to vLLM's bf16 AMX kernel in a bit.
+The first thing I checked was AMX. vLLM uses it for bf16. Both numbers above are for f16.
 
 ## How many times do I read the same row?
 
@@ -60,7 +65,7 @@ That's [Fix B](https://github.com/ggml-org/llama.cpp/pull/35128).
 
 ![Before Fix B each query head converts the same K and V rows. With Fix B all 7 query heads use one converted tile.](/assets/img/kv-cache-wall/gqa-fix-b.svg)
 
-I changed two things here. I changed the loop to work on 32 rows at a time and I grouped the 7 heads. How much did each help?
+I wanted to separate the gain from working on 32 rows at a time from the gain from sharing the conversion.
 
 I ran the new loop with one query head at a time, so each head still had to do its own conversion.
 
@@ -80,9 +85,7 @@ Say I convert one tile. That's 32 rows x 128 numbers x 4 bytes for the keys. 16 
 
 I just went to some trouble to make sure I convert each row only once. Now I write the converted numbers to a temporary buffer and read them back to do the math.
 
-Why write them out at all?
-
-I loaded part of a key into a vector register, converted it and used it against all 7 queries while I still had it in the register. I also prefetched the next tile.
+So I tried skipping the buffer. I loaded part of a key into a vector register, converted it and used it against all 7 queries while I still had it in the register. I also prefetched the next tile.
 
 Here's the part that changed, again in pseudocode. A 128-number key takes several loads.
 
@@ -118,7 +121,7 @@ I find it easier to look at this in GB/s. Take the size of the cache and divide 
 
 The dotted line is what I measured just reading memory on this box. At 241 GB/s it would take about 125 ms to read the cache once.
 
-Why do I call it effective bandwidth? Say I take half the time to get through the same cache. This number doubles even if the memory controller reads exactly the same number of bytes. It includes the time I spend converting rows, doing the math and waiting for other threads.
+If I halve the time to go through the cache, my effective bandwidth doubles even if the memory controller reads exactly the same number of bytes. It includes the time I spend converting rows, doing the math and waiting for other threads.
 
 ## How much faster is decode?
 
@@ -149,9 +152,9 @@ The original and both fixes passed all 6,231 flash-attention reference cases in 
 
 I reran the two versions together. This time the version with temporary buffers took 268.24 ms per step, up a little from the 261.34 ms in the earlier run. The register version took 222.37 ms.
 
-So the benchmark said I'd save 42 ms. I saved 46 ms on the whole step. I'd take that.
+So the benchmark said I'd save 42 ms. I saved 46 ms on the whole step.
 
-So I figured I could use the same benchmark to answer the question I started with in Part 1. Should I use an f16 cache or an 8-bit one?
+That was close enough for me to try the same benchmark on the two cache formats I started with, f16 and q8_0.
 
 [It gave me the wrong answer 20 times in a row.]({% post_url 2026-12-24-kv-cache-wall-cpu-part-3 %})
 

@@ -3,9 +3,15 @@ layout: post
 title: "From Self-Attention to Mixture of Experts, One Question at a Time"
 date: 2025-05-02
 categories: [transformers, MoE, deep-learning]
+search_title: "How mixture of experts changes the transformer feed-forward layer"
+description: "I worked through a 10-token example to see where attention ends, where the FFN starts and how DeepSeekMoE routes tokens."
+image: "/assets/img/share/transformer-moe-exploration.png"
+image_alt: "16 experts · Picking 2 out of 16, or 8 out of 64"
+read_next: ["life-of-a-token", "long-prompts-break-ttft-slo"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
-I wanted to understand Mixture of Experts. Turned out I didn't fully understand the layer it replaces. So I went back to the start and asked the basic questions in order.
+I was reading the DeepSeekMoE paper and got stuck on a much simpler question. If I give a transformer 10 tokens, does the feed-forward network see all 10 together?
 
 All the numbers below assume a hidden size of 768.
 
@@ -17,11 +23,11 @@ That matrix goes to the feed-forward network (FFN).
 
 ## Do all 10 tokens go into one FFN together?
 
-This is where I got stuck. No.
+I was confusing two things here. You can process the 10 tokens together without mixing information between them.
 
-Each of the 10 vectors goes through the FFN separately. Same FFN, same weights, applied to every token. Not 10 different networks, and the tokens can't see each other at this step. In practice it's one matrix multiply over the whole 10 × 768 block, so it's still fast.
+Take the first linear layer. I multiply the 10 × 768 input by a 768 × 3,072 weight matrix. That gives me 10 rows back. Change row 3 of the input and only row 3 of the result changes.
 
-When papers say the FFN is applied "independently", this is all they mean. Same network, no talking between tokens.
+That's what the papers mean by applying the FFN independently to each token. All 10 rows use the same weights.
 
 ## What does the FFN actually do?
 
@@ -41,11 +47,11 @@ So you get a lot more parameters without a lot more compute per token. 16 expert
 
 ## So what's the problem?
 
-With only a handful of experts, each one ends up covering a lot of unrelated stuff. One expert might be handling code, French and arithmetic because those tokens have nowhere else to go. That's the opposite of specialization, which was the whole point.
+I'd have expected smaller experts to save compute. But the authors also increased the number of experts each token goes through.
 
 ## Fine-grained experts
 
-The paper I was reading, DeepSeekMoE, fixes this by cutting each expert into `m` smaller ones.
+In DeepSeekMoE the authors cut each expert into `m` smaller ones.
 
 1. Each small expert's hidden size drops to `d_ff / m`.
 2. You now have `m` times as many experts.
@@ -53,16 +59,12 @@ The paper I was reading, DeepSeekMoE, fixes this by cutting each expert into `m`
 
 Total parameters stay the same. Compute per token stays the same. What changes is how many ways the experts can be combined.
 
-Think about this. 16 experts with top-2 routing gives 120 possible combinations. Split each one into 4 and you have 64 experts with top-8 routing. That's 4,426,165,368 combinations. Same compute, from 120 to 4.4 billion.
+16 experts with top-2 routing gives 120 possible combinations. Split each one into 4 and you have 64 experts with top-8 routing. That's 4,426,165,368 combinations. Same compute, from 120 to 4.4 billion.
 
 Smaller experts can stick to narrower jobs, and the router has far more ways to mix them.
 
-DeepSeekMoE also keeps a few "shared" experts that every token goes through, so the routed ones don't all have to relearn common knowledge. That's for another post.
+DeepSeekMoE also keeps a few "shared" experts that every token goes through, so the routed ones don't all have to relearn common knowledge.
 
 ## What I took away
 
-- Attention moves information between tokens. The FFN works on each token alone.
-- MoE turns that one FFN into many and runs only a few per token.
-- Fine-grained MoE makes the experts smaller and more numerous. Same compute, far more combinations.
-
-Starting from "does the FFN see all 10 tokens?" was the right call. Most of what confused me about MoE was really confusion about the FFN.
+I can batch all 10 tokens when I run the FFN. Each row still goes through it independently. With MoE those 10 rows can end up going to different experts.

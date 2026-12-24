@@ -3,39 +3,35 @@ layout: post
 title: "TIL: How a Stronger Currency Can Cost Taiwan Trillions"
 date: 2025-05-07
 categories: [Economy, Forex, Taiwan]
+search_title: "How a stronger Taiwan dollar affects US dollar holdings"
+description: "What happens to $1 trillion in US dollar assets when the exchange rate moves from 32 to 28 Taiwan dollars per US dollar?"
+image: "/assets/img/share/taiwan-currency-strength-usd-impact.png"
+image_alt: "32 to 28 · The same dollar assets, measured in TWD"
+read_next: ["robinhood-tax-lots"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
-A stronger currency sounds like good news. For Taiwan right now, it's a problem measured in trillions.
+Take $1 trillion in US dollar assets. Move the exchange rate from 32 to 28 Taiwan dollars per US dollar. That's TWD 4 trillion off the value of the holdings without selling anything.
 
-The New Taiwan Dollar (TWD) recently hit its highest level against the US dollar in over three years. Normally you'd read that as confidence in the economy. But Taiwan holds close to $1 trillion in USD-denominated assets, and those are worth less every time the TWD gets stronger.
+I was looking at this when the New Taiwan dollar hit a three-year high against the US dollar. Here's the calculation using round numbers.
 
 ## The math
 
-Think about this. Say the rate moves from 32 TWD per dollar to 28.
+- At 32 TWD to the dollar, $1 trillion is worth TWD 32 trillion.
+- At 28, the same $1 trillion is worth TWD 28 trillion.
 
-- At 32: $1 trillion = TWD 32 trillion
-- At 28: $1 trillion = TWD 28 trillion
-
-That's a TWD 4 trillion loss on paper. Nobody sold anything. The assets didn't change. Only the exchange rate did.
+The dollar balance hasn't changed. The difference shows up when you convert it back to TWD.
 
 ## Why it hurts Taiwan
 
-1. Reserves: The central bank and the big insurers hold a lot of this in dollars. Their books take the hit in TWD.
-2. Exports: Taiwan runs on exports, chips especially. A stronger TWD makes all of it more expensive for foreign buyers.
-3. Panic: As dollar assets lose value in TWD terms, holders rush to cut their exposure. That selling pushes the TWD up further, which makes the next round of losses bigger.
+Think of an insurer that holds US bonds and has to pay claims in Taiwan dollars. The same interest payment in dollars now covers fewer of those claims, to the extent the insurer hasn't hedged the exposure.
+
+It works the same way for a chip manufacturer billing a customer in dollars and paying salaries in Taiwan dollars. A $1 million invoice that brought in TWD 32 million now brings in TWD 28 million.
 
 ## Why it matters outside Taiwan
 
-If Taiwan, or another big holder like Japan, starts unloading dollar assets, you get:
-
-- more USD selling,
-- a weaker dollar,
-- higher US bond yields, because there are fewer foreign buyers for Treasuries.
+If enough holders sell dollar assets and convert the proceeds to Taiwan dollars, that adds to the demand for TWD. How much they actually sell depends in part on how much currency risk they've already hedged.
 
 ## Any upside?
 
-A few. Imports get cheaper (oil, raw materials, food), which helps keep inflation down. People travelling or studying abroad get more for their money.
-
-I don't think that makes up for the hit to reserves and exports, though.
-
-Taiwan's problem here isn't failure. It's success arriving too fast.
+Reverse the invoice. If I'm importing $1 million worth of equipment into Taiwan, I now need TWD 4 million less to pay for it.

@@ -3,7 +3,12 @@ layout: post
 title: "Fixing a DAMON_RECLAIM min_age Bug in the Linux Kernel"
 date: 2026-12-03
 categories: [Linux, Memory, DAMON]
-description: "Debugging a Linux DAMON_RECLAIM min_age bug. With the fix's approach, vLLM servers freed 1.8 GiB each for just 0.2% throughput loss."
+search_title: "Linux DAMON_RECLAIM min_age and interval auto-tuning"
+description: "I set min_age to 2 minutes and the kernel waited about 2.5 hours. I traced the units in DAMON and tested the fix with vLLM."
+image: "/assets/img/share/damon-reclaim-min-age.png"
+image_alt: "2 minutes · Why DAMON waited 2.5 hours"
+read_next: ["hugepages-cpu-inference", "vllm-cpu-backend-bugs"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
 **2 minutes. That's what I set. The kernel waited about 2.5 hours.**
@@ -38,7 +43,7 @@ And it can get worse. Auto-tuning lets the aggregation interval go from 100 ms u
 
 This came up when SJ Park, the DAMON maintainer, proposed turning auto-tuning on by default in DAMON_RECLAIM. I'd seen the near-zero reclaim in my runs, told SJ, and went off to prove it and write a fix. SJ's estimate for real workloads, where the interval usually lands at a few seconds, is an effective `min_age` of 40 to 400 minutes.
 
-Doesn't the memory pressure (PSI) goal help? No. It can only slow DAMON down. It can't make a threshold shorter.
+The memory pressure (PSI) goal can slow DAMON down. It can't make a 2.5 hour threshold any shorter.
 
 ## The fix
 
@@ -81,11 +86,11 @@ Every DAMON setup here had a memory PSI goal. The idea is simple. If DAMON pages
 
 With MGLRU, the brake never touched. PSI read 0.00% in every run. Even the workaround, with about 8,000 major faults per run and 0.028 GiB read back from swap, showed 0. So DAMON's quota sat at its maximum about 77% of the time in all three DAMON setups.
 
-Why? A swap-in only counts as a memory stall if the page was marked as part of the working set when it was reclaimed. With MGLRU, the pages DAMON pages out don't carry that mark. So the stalls happen, but PSI doesn't count them.
+A swap-in only counts as a memory stall if the page was marked as part of the working set when it was reclaimed. With MGLRU, the pages DAMON pages out don't carry that mark. So the stalls happen, but PSI doesn't count them.
 
 And MGLRU isn't something we turned on. It's Debian's default, which is what our VMs ran.
 
-Is it really MGLRU? We switched to the classic LRU at runtime (`echo n > /sys/kernel/mm/lru_gen/enabled`) and reran the workaround and the filter, 4 runs each:
+To check if it was MGLRU, we switched to the classic LRU at runtime (`echo n > /sys/kernel/mm/lru_gen/enabled`) and reran the workaround and the filter, 4 runs each:
 
 | | Workaround<br>MGLRU | Workaround<br>classic | age_ms<br>MGLRU | age_ms<br>classic |
 |---|---|---|---|---|
@@ -99,6 +104,6 @@ With the classic LRU, PSI saw the swap-ins. Only 10 to 30 ms per run, but enough
 
 So the workaround is only safe if the PSI brake works, and with MGLRU it doesn't. The age_ms filter barely changed between the two. It doesn't need the brake, because it never touches anything younger than 2 minutes. That's the main reason I think it should be the default.
 
-The PSI gap itself is a separate problem. Anyone using a DAMON PSI goal on an MGLRU system is driving without that brake today, whatever their min_age is. That's next on my list.
+I'd check the swap-ins against PSI separately if you're using a DAMON PSI goal with MGLRU. We would have missed this if we'd only looked at how much memory we freed.
 
 Once the patch lands, 2 minutes will mean 2 minutes again.

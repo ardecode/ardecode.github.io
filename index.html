@@ -1,33 +1,12 @@
 ---
-# Front matter so Jekyll runs Liquid here (for the latest posts section)
+title: Arijit Desai | LLM inference and performance engineering
+description: "I benchmark LLMs on CPUs and GPUs. Here are the numbers, what I changed in the code and what happened when I ran it again."
 ---
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-R4RV9SMHSY"></script>
-    <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-
-    gtag('config', 'G-R4RV9SMHSY');
-    </script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Arijit Desai | Senior Performance Engineer, AI Compute</title>
-    <meta name="description" content="Arijit Desai is a performance engineer working on LLM inference and AI infrastructure. Notes, benchmarks and projects.">
-    <meta name="author" content="Arijit Desai">
-    <link rel="canonical" href="https://ardecode.github.io/">
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="Arijit Desai | Senior Performance Engineer">
-    <meta property="og:description" content="I find out why AI systems are slower than they should be, from the model down to the hardware.">
-    <meta property="og:url" content="https://ardecode.github.io/">
-    <meta property="og:image" content="https://ardecode.github.io/assets/img/hero.jpg">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:site" content="@ardecode">
-    <link rel="alternate" type="application/atom+xml" title="Arijit Desai" href="/feed.xml">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
+  {% include site-head.html %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
     <link rel="preload" as="image" href="./assets/img/hero.jpg">
@@ -875,6 +854,7 @@
             <div class="nav-links">
                 <a href="#about">About</a>
                 <a href="/blog/">Blog</a>
+                <a href="/research/kv-cache-wall/">Research</a>
                 <a href="#projects">Projects</a>
                 <a href="#travel">Travel</a>
                 <a href="#contact">Contact</a>
@@ -1174,9 +1154,9 @@
         <div class="container">
             <h2 class="section-title">About Me</h2>
             <div class="about-grid">
-                <p>Hi, I'm Arijit. I'm joining <a href="https://www.crusoe.ai" target="_blank" rel="noopener"><strong>Crusoe</strong></a> as a Senior Performance Engineer on the AI Compute team. Most of my work comes down to one question: why is this slower than it should be?</p>
-                <p>Before Crusoe, I was a Member of Technical Staff (MTS-4) at <a href="https://www.nutanix.com" target="_blank" rel="noopener"><strong>Nutanix</strong></a>, working on the performance of LLM inference systems and AI infrastructure. I benchmarked production inference systems and tuned them to scale, with better SLO latency, throughput and GPU utilization. When something was slow, I found out why with micro-benchmarks, profiling and system-level analysis across GPU, CPU, memory, storage and interconnect. And I built the infrastructure around it: regression detection, repeatable performance tests, A/B experiments that showed the impact of every change, and observability, so we could actually see what the system was doing. Before that, I did my Master's in Computer Science at Stony Brook University (SUNY).</p>
-                <p>The problems I like most are the ones where the bottleneck isn't obvious. Design the experiment, profile it, figure out what's actually happening, fix it, measure again. I write some of it down on the <a href="/blog/">blog</a>. The goal is to understand these systems all the way from the model down to the hardware.</p>
+                <p>Hi, I'm Arijit. I'm joining the AI Compute team as a Senior Performance Engineer at <a href="https://www.crusoe.ai">Crusoe</a>. I was previously a Member of Technical Staff (MTS-4) working on LLM inference and infrastructure at <a href="https://www.nutanix.com">Nutanix</a>. I did my master's in Computer Science at Stony Brook.</p>
+                <p>I spend a fair amount of time trying to explain why two numbers don't agree. In one of my tests I cut the size of the KV cache roughly in half and decode took twice as long. I ended up changing how llama.cpp splits the work across CPU threads.</p>
+                <p>I wrote up <a href="/research/kv-cache-wall/">the experiments and the code changes</a>. The rest of my notes are on the <a href="/blog/">blog</a>.</p>
             </div>
         </div>
     </section>
@@ -1195,7 +1175,7 @@
                 </a>
                 {% endfor %}
             </div>
-            <a href="/blog/" class="section-more">All {{ site.posts.size }} posts &rarr;</a>
+            <a href="/blog/" class="section-more">All {{ site.posts.size }} posts &rarr;</a> &nbsp; <a href="/topics/" class="section-more">Browse by topic &rarr;</a>
         </div>
     </section>
 
@@ -1274,7 +1254,7 @@
     <footer>
         <div class="container">
             <span>&copy; {{ site.time | date: "%Y" }} Arijit Desai</span>
-            <span><a href="/blog/">Blog</a> &middot; <a href="/feed.xml">RSS</a> &middot; <a href="https://github.com/ardecode" target="_blank" rel="noopener">GitHub</a></span>
+            <span><a href="/blog/">Blog</a> &middot; <a href="/author/arijit-desai/">Author</a> &middot; <a href="/topics/">Topics</a> &middot; <a href="/feed.xml">RSS</a> &middot; <a href="https://github.com/ardecode" target="_blank" rel="noopener">GitHub</a></span>
         </div>
     </footer>
 </body>

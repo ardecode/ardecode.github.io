@@ -1,0 +1,27 @@
+---
+layout: null
+permalink: /llms.txt
+sitemap: false
+---
+# Arijit Desai
+
+> I write about CPU and GPU inference, Linux memory management and the benchmarks I run.
+
+## Research
+
+- [The KV Cache Wall]({{ site.public_origin }}/research/kv-cache-wall/): Experiments in llama.cpp and vLLM on Intel Xeon.
+- [Timing data]({{ site.public_origin }}/research/kv-cache-wall/timings.csv): Complete decode steps, grouped by experiment.
+- [Author]({{ site.public_origin }}/author/arijit-desai/)
+
+## Topics
+{% for group in site.data.topics %}
+- [{{ group.title }}]({{ site.public_origin }}/topics/{{ group.key }}/): {{ group.description }}{% endfor %}
+
+## Posts
+{% for post in site.posts %}
+- [{{ post.title }}]({{ site.public_origin }}{{ post.url }}): {{ post.description }}{% endfor %}
+
+## Other pages
+
+- [Projects]({{ site.public_origin }}/projects.html)
+- [Feed]({{ site.public_origin }}/feed.xml)

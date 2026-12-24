@@ -3,14 +3,19 @@ layout: post
 title: "Long Prompts Broke My SLO. INT4 Made It Worse."
 date: 2026-10-05
 categories: [LLM, Inference, Benchmarking]
-description: "Benchmarking Laguna-XS.2 on 2x H100: long prompts, not long outputs, break a TTFT SLO, and INT4 makes it worse because Hopper has no native 4-bit compute."
+search_title: "Long prompts, INT4 and time to first token on H100"
+description: "I measured INT4 and BF16 on two H100s. At the same 10.5 ms per output token, only one workload met my 500 ms first-token budget."
+image: "/assets/img/share/long-prompts-break-ttft-slo.png"
+image_alt: "10.5 ms/token · Two workloads. One met the latency target."
+read_next: ["aiperf-cpu-governor-ttft", "vllm-cpu-inference-granite-rapids"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
 Two workloads, both at 10.5 ms per output token. One generates twice as many tokens as the other. Only one of them meets my SLO, and it's the one with the longer output.
 
-You'd expect the decode-heavy workload (500 tokens in, 2,000 out) to be the hard one. Its requests live much longer. But on Laguna-XS.2 on two H100s, the long outputs weren't the problem. The long prompt was.
+I ran Laguna-XS.2 on two H100s. At 500 tokens in and 2,000 out I was within the 500 ms time to first token (TTFT) budget. At 1,000 in and 1,000 out it took 547 ms to get the first token. Same concurrency, 64.
 
-And INT4 quantization made it worse. H100 has no native 4-bit compute, so INT4 speeds up decode and does nothing for prefill. On this SLO, BF16 beat it.
+I also tried INT4. It made decode faster. I already had time to spare on decode.
 
 ## Setup
 
@@ -91,7 +96,7 @@ BF16 has the lower TTFT on every single shape. INT4 wins throughput by 40–50% 
 
 Put the SLO on top and it gets clearer. INT4 wins goodput on short chat and decode-heavy. BF16 wins it on Balanced, mixed long-context (967 vs 619 tokens/s) and extreme prefill. Prefill-heavy is basically a tie (426 vs 414). Once prompts get past about 1,000 tokens, the quantized model is no better, and usually worse.
 
-Why? My read: H100 has no 4-bit tensor cores. It does FP8, INT8, FP16 and BF16 natively, but not INT4. So INT4 weights have to be unpacked to a higher precision before the matmuls run.
+My read is that H100 has no 4-bit tensor cores. It does FP8, INT8, FP16 and BF16 natively, but not INT4. So INT4 weights have to be unpacked to a higher precision before the matmuls run.
 
 1. Decode: memory-bound. Each step has to read the weights (for an MoE, every expert the batch touches) just to produce one token per request. Reading far fewer bytes is a big win, and that's where the 10.5 vs 15.7 ms/token comes from.
 2. Prefill: compute-bound. The matmuls are big enough that memory isn't the limit, and they still run at 8- or 16-bit speed. The unpacking is just extra work on the critical path, so TTFT gets worse, not better.
@@ -106,16 +111,8 @@ This is exactly the gap Blackwell is supposed to close. Its tensor cores support
 
 If that holds up, quantization stops being decode-only. You'd keep the 4-bit decode speed and get faster prefill too, instead of paying for it in TTFT.
 
-The question I care about isn't "how much more throughput?". It's "at what prompt length and concurrency does TTFT cross 500 ms now?" Maybe Balanced stays under it at concurrency 64. Maybe the point where prefill-heavy traffic stops being practical moves a long way out.
-
-That needs measuring, not guessing from H100 numbers. Next experiment.
+I'd rerun the same prompt lengths at the same concurrency and see where P90 TTFT crosses 500 ms. That's the number I need to compare.
 
 ## What I took away
 
-1. Under fixed concurrency, a long output doesn't make each token slower. TPOT follows the active batch size.
-2. A long prompt goes straight onto TTFT. That's what broke the SLO.
-3. On H100, INT4 is a decode optimization. No native 4-bit compute means no prefill speedup, and TTFT gets worse.
-4. Check which constraint is actually binding before picking a precision.
-5. Describe workloads by ISL and OSL separately, never by total tokens.
-
-Long outputs share the decode cost. Long prompts pay theirs up front. And on H100, 4-bit doesn't help with that bill.
+For this test I need to keep the input and output counts separate. Both runs gave me 10.5 ms per output token. Only one met the SLO.

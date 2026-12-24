@@ -8,13 +8,14 @@ layout: default
     <a class="back-link" href="{{ '/blog/' | relative_url }}">&larr; All posts</a>
     <h1 class="post-title">{{ page.title }}</h1>
     <div class="post-meta">
+      <a href="/author/arijit-desai/">Arijit Desai</a><span class="sep">&middot;</span>
       <time datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: "%B %-d, %Y" }}</time>
       <span class="sep">&middot;</span>
       <span>{{ minutes }} min read</span>
     </div>
     {% if page.categories.size > 0 %}
     <div class="tags">
-      {% for c in page.categories %}<span class="tag">{{ c }}</span>{% endfor %}
+      {% for topic in site.data.topics %}{% if topic.posts contains page.slug %}<a class="tag topic-link" href="/topics/{{ topic.key }}/">{{ topic.title }} →</a>{% endif %}{% endfor %}
     </div>
     {% endif %}
   </header>
@@ -23,6 +24,15 @@ layout: default
     {{ content }}
   </div>
 
+  {% if page.read_next %}
+  <aside class="related">
+    <h2>Related posts</h2>
+    {% for slug in page.read_next %}
+      {% assign other = site.posts | where: "slug", slug | first %}
+      {% if other %}<a href="{{ other.url }}">{{ other.title | escape }}</a>{% endif %}
+    {% endfor %}
+  </aside>
+  {% endif %}
   <nav class="post-nav">
     {% if page.previous %}
     <a class="prev" href="{{ page.previous.url | relative_url }}">

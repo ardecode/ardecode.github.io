@@ -3,7 +3,12 @@ layout: post
 title: "My KMP_BLOCKTIME=0 Never Reached the Worker. Four Bugs in vLLM's CPU Backend"
 date: 2026-11-14
 categories: [LLM, Inference, vLLM]
-description: "Four bugs in vLLM's CPU backend: your OpenMP settings replaced in the worker, page cache counted as used memory, workers over-reserving a container's memory limit, and a NUMA fallback that's ignored. All three fixes are up as PRs."
+search_title: "vLLM CPU worker bugs in OpenMP, NUMA and memory sizing"
+description: "KMP_BLOCKTIME was 0 in the launcher and 1 in the worker. I checked how vLLM sets OpenMP variables and sizes memory in containers."
+image: "/assets/img/share/vllm-cpu-backend-bugs.png"
+image_alt: "0 ms → 1 ms · KMP_BLOCKTIME in the launcher and worker"
+read_next: ["vllm-cpu-inference-granite-rapids", "hugepages-cpu-inference"]
+last_modified_at: "2026-12-24T12:55:00-08:00"
 ---
 
 **`KMP_BLOCKTIME=0` in my config. `KMP_BLOCKTIME=1` in the worker.** The setting I tuned in my last two posts never reached the process that runs the model.
@@ -23,9 +28,9 @@ vLLM runs the model in a separate worker process. Before starting it, vLLM write
 
 But it also wrote `KMP_BLOCKTIME` and `KMP_TPAUSE`, every time. Whatever you set was thrown away.
 
-When does this happen? When thread binding is on, which is the default, and Intel OpenMP is loaded, which the CPU Docker image does. With `VLLM_CPU_OMP_THREADS_BIND=nobind`, vLLM leaves your settings alone.
+I hit this with the default thread binding and Intel OpenMP in the CPU Docker image. With `VLLM_CPU_OMP_THREADS_BIND=nobind`, vLLM leaves your settings alone.
 
-How do you check? Not with `/proc/<pid>/environ`. vLLM renames the worker to `VLLM::Worker`, and after that most of its environment doesn't show there. Set `KMP_SETTINGS=1` instead. Intel OpenMP then prints the settings each process actually uses.
+I couldn't reliably check this with `/proc/<pid>/environ`. vLLM renames the worker to `VLLM::Worker`, and after that most of its environment doesn't show there. Set `KMP_SETTINGS=1` instead. Intel OpenMP then prints the settings each process actually uses.
 
 I started the nightly CPU image with `KMP_BLOCKTIME=0 KMP_TPAUSE=1 KMP_SETTINGS=1` on a c7i.2xlarge:
 
@@ -37,7 +42,7 @@ I started the nightly CPU image with `KMP_BLOCKTIME=0 KMP_TPAUSE=1 KMP_SETTINGS=
 
 The two processes that don't run the model get your values. The one that does gets vLLM's. v0.33.0 does the same. v0.20.0, the version my last two posts used, writes `1` instead of `5` (I read that in the source, I didn't measure it).
 
-So what about those posts?
+That changes how I read two of my earlier results.
 
 1. Granite Rapids: section 4 compared `KMP_BLOCKTIME=0` with the default. Both actually ran 1 ms. I called the difference noise, and it was, just not for the reason I gave. `OMP_NUM_THREADS` didn't apply there either.
 2. Hugepages: every run had the same 1 ms, so the hugepage result holds. The numbers are for 1 ms, not 0.
@@ -129,4 +134,4 @@ Bugs 3 and 4 are in the same file, so they're one PR: [vllm-project/vllm#67747](
 
 All the AWS runs together cost under a dollar.
 
-Check the worker, not the launcher.
+Next time I'll set `KMP_SETTINGS=1` before the first run.
