@@ -1,140 +1,158 @@
 ---
 layout: post
-title: "The KV Cache Wall, Part 2: Which Sixteenth Do You Read?"
+title: "The KV Cache Wall, Part 2: Closing an 8.4x Gap Between llama.cpp and vLLM"
 date: 2026-12-20
 categories: [LLM, Inference, llama.cpp]
-description: "Reading a sixteenth of the KV cache makes CPU attention 15x faster. But the cheap way to pick that sixteenth gets 4 of 50 answers right, and the accurate way spends twice as long choosing as attention spends reading. Bare-metal Xeon numbers, and a correction to Part 1."
+description: "llama.cpp took 1,492 ms to run attention. vLLM took 177 ms. I got llama.cpp down to 183 ms reading the same 30 GB of f16 KV cache."
+kv_part: 2
+kv_label: "Closing the gap with vLLM"
+excerpt: "1,492 ms in llama.cpp. 177 ms in vLLM. Both doing f16 attention."
 ---
 
-Read a sixteenth of the KV cache and attention gets 15x faster. Pick the wrong sixteenth and the model gets 4 out of 50 questions right.
+{% include kv-series.html %}
 
-In [Part 1]({% post_url 2026-12-18-kv-cache-wall-cpu %}) I made llama.cpp read the KV cache faster. But say I get it to use all the memory bandwidth the CPU has. At 16 sequences of 32K tokens each, I still have to read about 30 GB of KV cache to generate one more token per sequence.
+1,492 ms in llama.cpp. 177 ms in vLLM. Both doing f16 attention.
 
-Do I have to read all 30 GB?
+Same 48-core Xeon 8488C, same 16 sequences of 32K tokens each, same 30 GB of f16 KV cache. I called the CPU attention kernels in llama.cpp and vLLM (v0.35.0) directly and timed all 28 layers of Qwen2.5-7B. Five runs each.
 
-Several GPU papers do roughly the same thing. For every query, figure out which blocks of the KV cache matter and run attention on just those blocks.
+In [Part 1]({% post_url 2026-12-18-kv-cache-wall-cpu %}) I changed how llama.cpp splits the work across threads. That got me down to 500 ms.
 
-I wanted to see how well this works on a CPU. So I started by skipping the part where I figure out which blocks matter.
+Is the difference AMX? The 177 ms is for f16. I'll get to vLLM's bf16 AMX kernel in a bit.
 
-## What if I pick them at random?
+## How many times do I read the same row?
 
-At 32K tokens, with 32 tokens per block, I have 1,024 blocks per sequence. I picked 64 at random, put them in vLLM's block table and called its CPU attention kernel directly.
+Qwen2.5-7B has 28 query heads and 4 KV heads. So 7 query heads use the same keys and values.
 
-My first question was whether I'd lose bandwidth. I'm reading a sixteenth of the data, but the 64 blocks I picked could be anywhere in memory.
+Think about this. If I have 30 GB of keys and values and I go through each row 7 times, am I reading 210 GB from DRAM?
 
-Turns out the CPU does just fine.
+I had memory-controller counters for two smaller f16 runs, 1 x 16K and 4 x 8K. So I checked those.
 
-Across all 28 layers of Qwen2.5-7B, with 16 sequences of 32K tokens each, attention went from 148 ms to 9.7 ms. I read 16x less data and got a 15.3x speedup.
+At 4 x 8K the cache is 1.88 GB. If I went to DRAM 7 times I'd have read a little over 13 GB per step. The original code read about 1.94 GB.
 
-I also tried picking individual tokens. For that I had to copy the selected tokens into a contiguous buffer first. In that comparison (a separate run), the copy alone took 10.2 ms. Attention on the selected blocks took 8.6 ms.
+On both workloads the amount of data read from DRAM was within 4% of the size of the KV cache. My read is that most of the repeated loads were hitting in cache. I didn't collect those counters for the 30 GB run.
 
-So I stuck with blocks.
+But say I get the row out of L2. I still have to convert it from f16 to f32. And when I get to the second query head I load the same row and convert it all over again.
 
-## How do I pick the 64 blocks?
+Why am I converting it 7 times?
 
-I tried two ways.
+## Fix B
 
-- **Min/max keys.** For each block, keep the smallest and largest value in each dimension of the keys. Given a query, use those values to estimate how high a score any key in that block could get. This is what Quest does.
-- **2-bit keys.** Keep a 2-bit copy of the keys. Score the keys against the query and use those scores to pick the blocks.
+With Fix A, the same thread already handles all 7 heads for its range of tokens.
 
-Both have been tried before on GPUs. What I wanted to measure was how much time I'd spend doing this on a CPU, every layer, every decode step.
+So I turned the loop around. Take 32 rows of keys and values, convert them to f32, use them for all 7 query heads and then go on to the next 32 rows. Each head still computes its own scores and keeps its own running softmax.
 
-I wrote both selectors in C using AVX-512 and ran them inside the decode loop on all 48 cores of a bare-metal Xeon 8488C.
+Here's what I changed. This is pseudocode for the keys of one KV head. I did the same thing for the values.
 
-Same 16 sequences, same 32K context, same 64 blocks per sequence.
+```
+# Fix A
+for head in query_heads:              # 7 heads
+    for row in keys:
+        score(head, to_f32(row))
 
-| How I picked the blocks | Selection + attention | Speedup |
-|---|---:|---:|
-| Full attention, all 1,024 blocks | 148 ms | 1x |
-| Random, picked ahead of time | 9.7 ms | 15.3x |
-| Min/max keys | 15.6 ms | 9.5x |
-| 2-bit keys | 28.7 ms | 5.2x |
+# Fix A + B
+for tile in tiles(keys, 32):
+    rows = to_f32(tile)               # once for all 7
+    for head in query_heads:
+        score(head, rows)
+```
 
-Going by this table, I'd pick min/max.
+That's [Fix B](https://github.com/ggml-org/llama.cpp/pull/35128).
 
-## Does the model still get the answer right?
+![Before Fix B each query head converts the same K and V rows. With Fix B all 7 query heads use one converted tile.](/assets/img/kv-cache-wall/gqa-fix-b.svg)
 
-On an easier multikey retrieval task, Qwen2.5-7B with min/max got 48 out of 50 right.
+I changed two things here. I changed the loop to work on 32 rows at a time and I grouped the 7 heads. How much did each help?
 
-Then I filled the context with UUID key-value pairs, gave the model one of the keys and asked for its value.
+I ran the new loop with one query head at a time, so each head still had to do its own conversion.
 
-It got **4 out of 50** right at 30K.
+| 16 x 32K, f16 | Attention time |
+|---|---:|
+| Fix A | 499.60 ms |
+| New loop, one head at a time | 473.64 ms |
+| New loop, 7 heads together | 229.51 ms |
 
-This is why I like this test. Every needle looks alike.
+Changing the loop saved me 26 ms. Doing the 7 heads together saved me another 244 ms.
 
-I simulated both selectors in Qwen2.5-3B and 7B. For each model and context length, I used the same 50 samples for all three runs.
+I was still about 53 ms behind vLLM.
 
-| Correct answers out of 50 | 3B, 16K | 3B, 30K | 7B, 16K | 7B, 30K |
-|---|---:|---:|---:|---:|
-| Full attention | 35 | 28 | 49 | 44 |
-| Min/max keys | 1 | 0 | 8 | 4 |
-| 2-bit keys | 32 | 21 | 48 | 44 |
+## Getting rid of the temporary buffers
 
-On 7B at 30K, I could read the same number of blocks and get either 4 or 44 answers right depending on how I picked them.
+Say I convert one tile. That's 32 rows x 128 numbers x 4 bytes for the keys. 16 KiB. Another 16 KiB for the values.
 
-What about 3B? At 30K, even with 2-bit keys, I went from 28 to 21. Am I picking the wrong blocks or do I need to read more than 64 out of every 1,024?
+I just went to some trouble to make sure I convert each row only once. Now I write the converted numbers to a temporary buffer and read them back to do the math.
 
-I ran full attention and used the actual attention scores to pick the best sixteenth of the blocks. This is my oracle. It's expensive, but it gives me something to compare against.
+Why write them out at all?
 
-On 3B, on the UUID task, min/max picked up 44% of the blocks the oracle picked. With 2-bit keys that went up to 84%.
+I loaded part of a key into a vector register, converted it and used it against all 7 queries while I still had it in the register. I also prefetched the next tile.
 
-And how many answers did the oracle get right at 30K? 22.
+Here's the part that changed, again in pseudocode. A 128-number key takes several loads.
 
-So even with the actual attention scores, I was still 6 answers short of full attention. With 2-bit keys I was 7 short. I'd try increasing the budget on 3B before spending more time improving the selector.
+```
+for row in keys:
+    dot = zeros(7)
+    for offset in range(0, 128, 16):
+        k = load_and_convert_16(row, offset)
+        for head in query_heads:
+            dot[head] += dot16(query[head][offset:offset+16], k)
+```
 
-These are synthetic tasks, 50 samples each, on one model family. I wouldn't read much into the difference between 48 and 49. Going from 49 to 8 is hard to miss.
+I reran the version with the temporary buffers alongside this one, alternating which one went first. Five pairs of runs.
 
-## Where did the 15x go?
+| Where I put the converted data | Attention time |
+|---|---:|
+| Temporary buffers | 225.18 ms |
+| Registers | 183.05 ms |
 
-This is the part I got wrong.
+That's 42.13 ms saved. The 95% confidence interval on the saving was ±0.87 ms. I changed how I did the math for the group and added prefetching in the same run, so I can't tell you how much of the 42 ms was just the temporary buffers.
 
-I figured I knew how much the 2-bit selector would cost. I knew how many bytes it had to read and how much memory bandwidth I had. I added the time to read those bytes to my estimate for sparse attention and came up with about 7x.
+![Time for f16 attention across 28 layers falls from 1,492 to 500 to 230 to 183 ms. vLLM takes 177 ms.](/assets/img/kv-cache-wall/attention-time.svg)
 
-I got 5.2x.
+## So did I catch up with vLLM?
 
-Reading the 2-bit keys at full memory bandwidth would take 11.7 ms. When I timed the selector in the loop, it took 19.3 ms.
+At 16 x 32K, I'm about 6 ms behind. At 4 x 8K I still take about 20% longer. And if I let vLLM use bf16 with AMX, it gets through 16 x 32K in about 131 ms.
 
-For comparison, vLLM took 9.7 ms to run attention on 64 random blocks.
+## Effective KV bandwidth
 
-**I spent twice as much time figuring out which blocks to read as I did running attention on them.**
+I find it easier to look at this in GB/s. Take the size of the cache and divide by the time for attention. For the register version that's 30.06 GB / 0.183 seconds, or about 164 GB/s.
 
-The 11.7 ms is a bandwidth estimate. I can't subtract it from 19.3 ms and call the difference compute time. The CPU can do both at once. What I can say is that counting bytes gave me a pretty bad estimate of how fast the selector would run.
+![Effective KV bandwidth at 16 x 32K goes from 20.2 to 164.2 GB/s. vLLM f16 gets 169.8 GB/s. A streaming read gets 241 GB/s.](/assets/img/kv-cache-wall/bandwidth.svg)
 
-## One correction to Part 1
+The dotted line is what I measured just reading memory on this box. At 241 GB/s it would take about 125 ms to read the cache once.
 
-Part 1 was on a 32-core cloud VM shared with other tenants. I reran the llama.cpp experiments on the same 48-core Xeon I used here, with the box to myself. Five runs per number. This time I also had memory-controller counters.
+Why do I call it effective bandwidth? Say I take half the time to get through the same cache. This number doubles even if the memory controller reads exactly the same number of bytes. It includes the time I spend converting rows, doing the math and waiting for other threads.
 
-I wanted to check something. With grouped-query attention, 7 query heads use the same KV head. Was the original code reading the same row from DRAM 7 times?
+## How much faster is decode?
 
-No. Even the original code read each KV byte from DRAM about once, within 4%. The other 6 reads hit in cache.
+Back to llama.cpp. I put the weights back in and timed a complete decode step. Qwen2.5-7B-Instruct, Q8_0 weights, f16 cache, one cache stream per sequence. All numbers below are ms per step. This comparison stops at Fix B, with the temporary buffers.
 
-So what changed when I applied both fixes? At 4 x 8K, the original code retired 0.47 instructions per cycle. With both fixes it retired 1.1. About the same amount of data came off DRAM and throughput more than doubled.
+| Sequences x context | Original | Fix A | A+B |
+|---|---:|---:|---:|
+| 1 x 32K | 78.38 | 80.16 | 53.72 |
+| 4 x 8K | 125.83 | 81.18 | 55.43 |
+| 4 x 32K | 388.84 | 197.07 | 96.35 |
+| 16 x 32K | 1,432.13 | 696.02 | 261.34 |
 
-Here's how the numbers compare. All throughput numbers are in tokens/s, before and after the fixes.
+Wait. I just said attention alone took 1,492 ms. How did the whole decode step finish in 1,432 ms?
 
-| Sequences x context | KV cache | Part 1, VM | Bare metal |
-|---|---|---:|---:|
-| 4 x 8K | f16 | 26.2 → 62.0 (2.37x) | 31.7 → 73.0 (2.30x) |
-| 1 x 16K | q8_0 | 8.1 → 14.5 (1.78x) | 8.4 → 17.3 (2.05x) |
-| 16 x 2K | f16 | 122.8 → 211.3 (1.72x) | 159.6 → 253.0 (1.59x) |
-| 1 x 16K | f16 | 17.6 → 19.6 (1.11x) | 18.4 → 21.5 (1.17x) |
+I timed the attention calls inside llama.cpp. 1,381 ms. With Fix A it went the other way. 500 ms by itself and 649 ms inside the model. So if I went by the kernel timings I'd say Fix A made attention 2.99x faster. Inside the model it was 2.13x.
 
-I'd go with up to 2.3x. For most rows the 95% confidence intervals were within 1.5% of the mean.
+I wanted to see how far off I could be. More on that in Part 3.
 
-Two other things I wanted to check from Part 1.
+One other thing in that table. Look at the first two rows. Exactly the same number of cached tokens, 32,768. Exactly the same amount of KV cache, 1.88 GB.
 
-**How much of vLLM's lead is AMX?** At 4 x 8K, turning AMX off made vLLM's attention kernel about 1.2x slower. That still leaves a gap. My next suspect is the work llama.cpp does to convert each row before the math. Even when I made the data fit in L2 and L3, the fixed code was only 1.2 to 1.4x faster than when it had to go to DRAM.
+Split that one sequence into four and the original code takes another 47 ms per step. With both fixes the difference is less than 2 ms.
 
-**What about a bf16 KV cache?** At 1 x 16K, bf16 did 8.2 tokens/s. That's about where q8_0 was. f16 did 18.4. Only f16 and f32 got the fast split path. With Fix A, bf16 went up to 17.5 tokens/s.
+And at 16 x 32K, 1,432 ms to 261 ms is **5.48x faster decode**. I still read every row. Splitting the work changes the order of floating-point additions, so the last few bits can differ.
 
-## So how much faster is decode?
+The original and both fixes passed all 6,231 flash-attention reference cases in that build. I also broke the grouped code on purpose. 402 tests failed. The register version passed all 6,410 cases in its build.
 
-I haven't measured a full decode step yet.
+## What about the 42 ms?
 
-Adding the weights back in, my estimate for 16 sequences of 32K tokens each is about 201 ms per step with dense attention and 99 ms with 2-bit selection. Roughly 2x. That's the number I want to verify next.
+I reran the two versions together. This time the version with temporary buffers took 268.24 ms per step, up a little from the 261.34 ms in the earlier run. The register version took 222.37 ms.
 
-The number I keep coming back to is 19.3 ms. Say I make vLLM's attention kernel twice as fast tomorrow. On those 64 blocks I'd save about 5 ms. I'd still spend 19 ms picking them.
+So the benchmark said I'd save 42 ms. I saved 46 ms on the whole step. I'd take that.
 
-That's where I'd look next.
+So I figured I could use the same benchmark to answer the question I started with in Part 1. Should I use an f16 cache or an 8-bit one?
 
-Reading a sixteenth of the cache is easy. Choosing the right sixteenth is the hard part.
+[It gave me the wrong answer 20 times in a row.]({% post_url 2026-12-24-kv-cache-wall-cpu-part-3 %})
+
+{% include kv-links.html %}

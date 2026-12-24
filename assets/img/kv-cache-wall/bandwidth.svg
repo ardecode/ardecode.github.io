@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="333" viewBox="0 0 760 333" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Effective KV bandwidth, 16 x 32K, f16"><rect width="760" height="333" fill="white"/>
+<text x="380" y="32" fill="#1f2328" text-anchor="middle" font-size="21" font-weight="600">Effective KV bandwidth, 16 x 32K, f16</text>
+<path d="M677 76 L677 290" fill="none" stroke="#F47230" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="679" y="64" fill="#1f2328" text-anchor="middle" font-size="18" font-weight="600">241 GB/s</text>
+<text x="155" y="100" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">llama.cpp</text>
+<rect x="171" y="81" width="42.42" height="26" rx="3" fill="#F47230"/>
+<text x="223.42000000000002" y="100" fill="#1f2328" text-anchor="start" font-size="17" font-weight="600">20.2 GB/s</text>
+<text x="155" y="144" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">Fix A</text>
+<rect x="171" y="125" width="126.42000000000002" height="26" rx="3" fill="#257DE0"/>
+<text x="307.42" y="144" fill="#1f2328" text-anchor="start" font-size="17" font-weight="600">60.2 GB/s</text>
+<text x="155" y="188" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">Fix A + B</text>
+<rect x="171" y="169" width="275.1" height="26" rx="3" fill="#257DE0"/>
+<text x="456.1" y="188" fill="#1f2328" text-anchor="start" font-size="17" font-weight="600">131.0 GB/s</text>
+<text x="155" y="232" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">Registers</text>
+<rect x="171" y="213" width="344.82" height="26" rx="3" fill="#257DE0"/>
+<text x="525.8199999999999" y="232" fill="#1f2328" text-anchor="start" font-size="17" font-weight="600">164.2 GB/s</text>
+<text x="155" y="276" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">vLLM</text>
+<rect x="171" y="257" width="356.58000000000004" height="26" rx="3" fill="#8a8f98"/>
+<text x="537.58" y="276" fill="#1f2328" text-anchor="start" font-size="17" font-weight="600">169.8 GB/s</text>
+<text x="380" y="317" fill="#57606a" text-anchor="middle" font-size="17" font-weight="400">Dotted line = measured read bandwidth on 48 cores</text>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="315" viewBox="0 0 760 315" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Same attention code, one sequence at 16K"><rect width="760" height="315" fill="white"/>
+<text x="380" y="32" fill="#1f2328" text-anchor="middle" font-size="21" font-weight="600">Same attention code, one sequence at 16K</text>
+<path d="M167 260 L588 260" fill="none" stroke="#d0d7de" stroke-width="1" stroke-dasharray="4 5"/>
+<path d="M167 180 L588 180" fill="none" stroke="#d0d7de" stroke-width="1" stroke-dasharray="4 5"/>
+<path d="M167 100 L588 100" fill="none" stroke="#d0d7de" stroke-width="1" stroke-dasharray="4 5"/>
+<path d="M167 73.60000000000002 L588 243.68" fill="none" stroke="#257DE0" stroke-width="4" stroke-dasharray="none"/>
+<circle cx="167" cy="73.60000000000002" r="6" fill="#257DE0" stroke="white" stroke-width="1.5"/>
+<circle cx="588" cy="243.68" r="6" fill="#257DE0" stroke="white" stroke-width="1.5"/>
+<text x="150" y="79.60000000000002" fill="#1f2328" text-anchor="end" font-size="18" font-weight="600">f16   26.65 ms</text>
+<text x="604" y="249.68" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">16.02 ms   f16</text>
+<path d="M167 201.12 L588 195.2" fill="none" stroke="#F47230" stroke-width="4" stroke-dasharray="none"/>
+<circle cx="167" cy="201.12" r="6" fill="#F47230" stroke="white" stroke-width="1.5"/>
+<circle cx="588" cy="195.2" r="6" fill="#F47230" stroke="white" stroke-width="1.5"/>
+<text x="150" y="207.12" fill="#1f2328" text-anchor="end" font-size="18" font-weight="600">q8_0   18.68 ms</text>
+<text x="604" y="201.2" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">19.05 ms   q8_0</text>
+<text x="167" y="296" fill="#1f2328" text-anchor="middle" font-size="18" font-weight="600">On its own</text>
+<text x="588" y="296" fill="#1f2328" text-anchor="middle" font-size="18" font-weight="600">Inside llama.cpp</text>
+</svg>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="343" viewBox="0 0 760 343" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Time for attention, 16 x 32K, f16"><rect width="760" height="343" fill="white"/>
+<text x="380" y="32" fill="#1f2328" text-anchor="middle" font-size="21" font-weight="600">Time for attention, 16 x 32K, f16</text>
+<text x="155" y="80" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">llama.cpp</text>
+<rect x="172" y="60" width="453.568" height="28" rx="3" fill="#F47230"/>
+<text x="638.568" y="80" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">1,492 ms</text>
+<text x="155" y="131" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">Fix A</text>
+<rect x="172" y="111" width="152.0" height="28" rx="3" fill="#257DE0"/>
+<text x="337.0" y="131" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">500 ms</text>
+<text x="155" y="182" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">Fix A + B</text>
+<rect x="172" y="162" width="69.92" height="28" rx="3" fill="#257DE0"/>
+<text x="254.92000000000002" y="182" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">230 ms</text>
+<text x="155" y="233" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">Registers</text>
+<rect x="172" y="213" width="55.632" height="28" rx="3" fill="#257DE0"/>
+<text x="240.632" y="233" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">183 ms</text>
+<path d="M30 252 L727 252" fill="none" stroke="#d0d7de" stroke-width="1" stroke-dasharray="none"/>
+<text x="155" y="284" fill="#1f2328" text-anchor="end" font-size="18" font-weight="400">vLLM</text>
+<rect x="172" y="264" width="53.808" height="28" rx="3" fill="#8a8f98"/>
+<text x="238.808" y="284" fill="#1f2328" text-anchor="start" font-size="18" font-weight="600">177 ms</text>
+<text x="380" y="328" fill="#57606a" text-anchor="middle" font-size="16" font-weight="400">28 layers. Registers and vLLM were timed in separate runs.</text>
+</svg>
