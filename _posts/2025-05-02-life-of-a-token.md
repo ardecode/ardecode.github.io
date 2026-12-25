@@ -9,59 +9,46 @@ image: "/assets/img/share/life-of-a-token.png"
 image_alt: "2 tokens · 50,257 scores for the next one"
 read_next: ["transformer-moe-exploration", "kv-cache-wall-cpu"]
 last_modified_at: "2026-12-24T12:55:00-08:00"
+excerpt: "I followed the two tokens in Hello world through GPT-2 small to see how the model computes 50,257 scores for the next token."
 ---
 
-I type `Hello world` into GPT-2. For the next token I get 50,257 scores, one for every token in its vocabulary.
-
-I wanted to follow those two words through the model. I'm using GPT-2 small here. It has 12 layers, 768 numbers per embedding and a context of 1,024 tokens.
+I wanted to trace what happens when I type `Hello world` into GPT-2 and ask it to generate one more token. I start with two words and end up with 50,257 scores. To keep track of the dimensions along the way I'm using GPT-2 small, which has 12 layers, an embedding size of 768 and a context length of 1,024 tokens.
 
 ## 1. Text to tokens
 
-The model never sees characters. A tokenizer (Byte Pair Encoding, for GPT-2) chops the text into subword pieces. "Hello world" becomes two tokens: `Hello` and ` world`. The space belongs to the second token.
-
-Common words get one token. Rare words get split into pieces.
+GPT-2 uses Byte Pair Encoding to split the input into tokens. In this case I get `Hello` and ` world`, with the space included in the second token. Both words happen to fit in one token each. A less common word can take several.
 
 ## 2. Tokens to IDs
 
-Each token is looked up in the vocabulary and swapped for an integer. `Hello` is 15496, ` world` is 995. That's all a token ID is. A row number.
+Looking up `Hello` and ` world` in GPT-2's vocabulary gives me 15496 and 995 respectively. I use these IDs as row numbers in the next step.
 
 ## 3. IDs to embeddings
 
-That row number indexes into an embedding matrix of 50,257 × 768. Row 15496 is the 768-number vector for `Hello`.
-
-Think about this. That one matrix is 38.6 million parameters, close to a third of GPT-2 small.
+The embedding matrix has 50,257 × 768 entries. When I look up row 15496 I get 768 numbers representing `Hello`, and row 995 gives me the vector for the second token. This matrix alone accounts for 38.6 million parameters, close to a third of GPT-2 small.
 
 ## 4. Add the position
 
-Attention by itself doesn't know word order. "Dog bites man" and "man bites dog" have the same tokens. So GPT-2 learns a second vector for every position (a 1,024 × 768 matrix) and adds it to the token embedding. That sum is what goes into the first layer.
+If I moved a token to a different position I'd still look up the same row in the embedding matrix. GPT-2 learns a separate 1,024 × 768 matrix for positions, so I add the first position's vector to the first token embedding and the second position's vector to the second. These sums are the inputs to the first layer.
 
 ## 5. Inside a layer
 
-Each of the 12 layers does two things.
+I can follow the second token through each of the 12 layers by looking at two operations.
 
-1. Attention: Every token looks at the tokens before it (never after, that's the causal mask) and pulls in what's relevant. This is where ` world` picks up that it came after `Hello`. There are 12 heads running in parallel, each free to look for something different.
-2. Feed-forward network (FFN): Each token's vector goes through the same small MLP, on its own. 768 → 3,072 → 768. Attention moves information between tokens. The FFN works on what each token has collected.
+1. In attention, ` world` can use information from `Hello` as well as itself. The causal mask prevents the first token from looking ahead at the second.
+2. The feed-forward network (FFN) processes each token independently using the same weights. For each vector the dimensions go from 768 → 3,072 → 768.
 
-Both are wrapped with a residual connection (add the input back to the output) and layer normalization. GPT-2 puts the layer norm before each block instead of after, which makes deep stacks easier to train.
-
-A layer gives back the same shape it took in, one 768-dim vector per token. That's why you can stack 12 of them. Or 96, like GPT-3.
+GPT-2 applies layer normalization before each operation and adds the result back to its input through a residual connection. This leaves me with one 768-dimensional vector per token at the end of the layer. Since the input and output dimensions match, I can stack 12 layers in GPT-2 small or 96 in the largest GPT-3 model.
 
 ## 6. Vectors to logits
 
-After the last layer and one final layer norm, each vector is multiplied by the transpose of the embedding matrix from step 3. GPT-2 reuses that matrix instead of learning a new one (weight tying). Out come 50,257 numbers, one score per vocabulary entry. These are the logits.
-
-For generation, only the logits at the last position matter. That's the model's guess for what comes next.
+After the final layer normalization, I multiply the output by the transpose of the embedding matrix from step 3. Reusing the matrix this way is called weight tying. I now have 50,257 scores, or logits, per position. To predict what follows the prompt I use the logits at the last position.
 
 ## 7. Logits to a token
 
-Softmax turns the logits into probabilities. Then you pick one.
-
-Always picking the highest (greedy decoding) is the simplest option, but it gets repetitive. Usually the next token is sampled instead, with temperature, top-k or top-p deciding which tokens are likely to get picked.
+If I always pick the token with the highest score I'm doing greedy decoding, which can get repetitive. I can also use softmax to convert the scores to probabilities and sample a token, adjusting the distribution with temperature, top-k or top-p.
 
 ## 8. Do it again
 
-Append the new token and run the whole thing again. Stop at an end-of-text token or a length limit.
+I append the selected token and repeat the process until I get an end-of-text token or reach the length limit. Each new token goes through all 12 layers, but because of the causal mask, appending it doesn't change the keys and values I computed for `Hello` and ` world`.
 
-Each new token goes through all 12 layers. The keys and values for `Hello` and ` world` haven't changed, so I can keep those and use them again. That's the KV cache.
-
-The longer the conversation, the more of that cache I have to read to generate just one more token.
+I can cache those keys and values at each layer and reuse them during generation. This is the KV cache. As the conversation gets longer, I have to read more of it for every additional token I generate.

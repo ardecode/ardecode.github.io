@@ -9,13 +9,12 @@ image: "/assets/img/share/aiperf-cpu-governor-ttft.png"
 image_alt: "84 → 167 ms · Time to first token in AIPerf"
 read_next: ["long-prompts-break-ttft-slo", "kv-cache-wall-cpu-part-3"]
 last_modified_at: "2026-12-24T12:55:00-08:00"
+excerpt: "I changed the CPU governor from performance to powersave and measured an increase in time to first token from 84 ms to 167 ms while vLLM spent less time prefilling."
 ---
 
-I changed the CPU frequency governor from `performance` to `powersave`. Time to first token (TTFT) went from 84 ms to 167 ms.
+I was benchmarking a vLLM endpoint with [AIPerf](https://github.com/ai-dynamo/aiperf) when I changed the CPU frequency governor from `performance` to `powersave`. Time to first token (TTFT) went from 84 ms to 167 ms with the same model and command. Decode speed stayed the same, and vLLM reported spending slightly less time on prefill.
 
-Same vLLM endpoint, same model, same [AIPerf](https://github.com/ai-dynamo/aiperf) command. Decode speed didn't move. And vLLM took about the same time to prefill the prompt.
-
-AIPerf's TTFT and its `effective_*` and `active_*` metrics are measured from the client. They include all the CPU work between "send the request" and "first token arrives": the AIPerf worker, HTTP, vLLM's API server, tokenization. That isn't GPU prefill. Read them as GPU prefill and a slow CPU will mislead you.
+I had the AIPerf client and vLLM running on the same host, so changing the governor affected both. To understand where the additional time went I compared the timestamps AIPerf uses for TTFT and its `effective_*` and `active_*` metrics with the times reported by the engine.
 
 ## Setup
 
@@ -24,16 +23,14 @@ AIPerf's TTFT and its `effective_*` and `active_*` metrics are measured from the
 - Client: AIPerf with 32 workers (`--concurrency 32`), not pinned to CPUs. Same container as vLLM, hitting `127.0.0.1`.
 - The only change: `cpupower frequency-set -g performance` vs `-g powersave`. The box normally runs `schedutil`.
 
-What the CPUs actually ran at:
+I measured the CPU frequencies under both governors during the benchmark.
 
 | Governor | Average | Range |
 |---|---|---|
 | performance | 3.7–4.0 GHz | max 4.1 GHz |
 | powersave | ~800 MHz | min ~756 MHz |
 
-About 5× slower. Keep that number in mind.
-
-The command, identical for both runs:
+On `powersave` the CPUs ran at about a fifth of the frequency I measured on `performance`. I used the following command for both runs.
 
 ```bash
 aiperf profile \
@@ -54,7 +51,7 @@ aiperf profile \
   --ui none
 ```
 
-256 tokens in, exactly 128 out (`ignore_eos` makes every request generate all 128), 128 requests after 32 warmup.
+After 32 warmup requests I measured 128 requests with 256 input tokens each. Setting `ignore_eos` forced every request to generate exactly 128 output tokens.
 
 ## What AIPerf saw
 
@@ -75,9 +72,7 @@ aiperf profile \
 | `effective_prefill_concurrency` avg | 2.85 | 5.19 | up |
 | `effective_decode_concurrency` avg | 28.97 | 26.47 | |
 
-ITL and decode are flat, so the GPU was generating tokens at the same speed. TTFT doubled and tracked `http_req_waiting` (time to first byte) almost 1:1.
-
-The ~8% throughput drop is the same story. Request latency went up by about 79 ms, and TTFT went up by about 83 ms. All of the extra time is before the first token.
+TTFT tracked `http_req_waiting` (time to first byte) almost 1:1. It increased by about 83 ms while total request latency increased by about 79 ms. That accounts for the ~8% drop in throughput almost entirely before the first token arrived, consistent with the flat inter-token latency (ITL) and decode rate.
 
 ## What vLLM saw
 
@@ -89,34 +84,26 @@ The ~8% throughput drop is the same story. Request latency went up by about 79 m
 | `num_requests_running` p50 / max | 32 / 32 | 32 / 32 | |
 | `num_requests_waiting` max | 1 | 0 | |
 
-Prefill time went *down*. Queue time went to basically zero. 32 requests running the whole time.
-
-From the engine's side, powersave was, if anything, a slightly easier run. My read: the slower client spread the requests out (more on that below), so fewer of them landed in the same prefill batch and nothing had to wait.
-
-And no, `num_requests_waiting` at 0 doesn't mean we missed the target concurrency. 32 were running. Nothing was queued.
+On `powersave`, prefill time decreased and queue time dropped to almost zero. I still had 32 requests running with `num_requests_waiting` at 0. My interpretation is that the slower client spread out the requests enough for fewer of them to land in the same prefill batch.
 
 ## Where did the time go?
 
-Think about this. Take client TTFT and subtract what vLLM says it spent on prefill and queueing:
+I subtracted vLLM's prefill and queue times from the TTFT I measured at the client.
 
 - performance: 83.87 − 50.4 − 7.82 ≈ **26 ms**
 - powersave: 166.50 − 42.6 − 0.07 ≈ **124 ms**
 
-That leftover is the CPU work outside the engine's prefill: AIPerf building and sending the request, HTTP, vLLM's API server, tokenization. It went up about 4.8×. The clock went down about 5×. The leftover scaled with the CPU clock.
+The time left over increased about 4.8× as CPU frequency dropped by a factor of about 5×. That interval includes AIPerf preparing and sending the request, HTTP, vLLM's API server and tokenization. Since both processes shared the host I can't assign the increase to the client alone.
 
 ## The prefill concurrency trap
 
-`effective_prefill_concurrency` went from 2.85 to 5.19. That looks like more requests sitting in prefill on the GPU at the same time.
-
-It isn't. AIPerf treats the window from request start to first token, measured on the client's clock, as "prefill". TTFT gets longer, the window gets longer, more requests overlap in it. Meanwhile actual GPU prefill time went down.
+I also saw `effective_prefill_concurrency` increase from 2.85 to 5.19 even though vLLM spent less time on prefill. AIPerf counts the entire interval from request start to first token on the client's clock as prefill. When TTFT doubled, those intervals overlapped for longer, increasing the reported concurrency.
 
 The AIPerf maintainers confirmed this in [issue #1424](https://github.com/ai-dynamo/aiperf/issues/1424): `effective_*` and `active_*` are all client-based. Only the `server_metrics` exports use server timestamps. They also pointed out that if the client doesn't have enough CPU, it can fall behind the target concurrency or request rate and inflate the client metrics.
 
 ## Did the client still hit 32?
 
-Yes. But it got there more slowly.
-
-The concurrency burst still issues credits one at a time. Each request yields to the event loop and opens a new `aiohttp.ClientSession`. So bring-up is staggered, and a slower CPU staggers it more.
+I checked when each request actually started since AIPerf issues credits one at a time even during a concurrency burst. Each request yields to the event loop and opens a new `aiohttp.ClientSession`, giving the CPU frequency a chance to affect how quickly I get to 32.
 
 | First 32 profiling requests | performance | powersave |
 |---|---|---|
@@ -125,10 +112,8 @@ The concurrency burst still issues credits one at a time. Each request yields to
 | Unique workers | 32 | 32 |
 | Time spent at 32 in flight | 98.2% | 97.2% |
 
-Both runs reached 32 in flight and stayed there for 97–98% of the run. The difference is in the first few milliseconds: 26 of 32 requests started within 1 ms on `performance`, only 8 on `powersave`.
+Both runs spent 97–98% of the time with 32 requests in flight. The difference was in the first millisecond, when 26 of 32 requests started on `performance` compared to only 8 on `powersave`.
 
 ## What I do now
 
-1. Run the AIPerf host on `performance` for any GPU or engine read. `schedutil` is probably fine, but I haven't measured it. I wouldn't use `powersave` for this comparison.
-2. For engine prefill and queue time, use `server_metrics`, not client TTFT or `effective_prefill_concurrency`.
-3. When TTFT moves, check ITL and server-side prefill before blaming the GPU. If those are flat, look at the CPU.
+I use `performance` on the AIPerf host when comparing engines or GPUs. I haven't measured `schedutil` yet. If TTFT changes, I check ITL and the prefill and queue times in `server_metrics` alongside the client timings. In this run, looking at TTFT and `effective_prefill_concurrency` alone would have led me to investigate GPU prefill even though the additional time was spent elsewhere.

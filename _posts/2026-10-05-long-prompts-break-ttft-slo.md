@@ -9,13 +9,12 @@ image: "/assets/img/share/long-prompts-break-ttft-slo.png"
 image_alt: "10.5 ms/token · Two workloads. One met the latency target."
 read_next: ["aiperf-cpu-governor-ttft", "vllm-cpu-inference-granite-rapids"]
 last_modified_at: "2026-12-24T12:55:00-08:00"
+excerpt: "I got 10.5 ms per output token on two H100s with both workloads, but only the one generating twice as many tokens met my first-token latency budget."
 ---
 
-Two workloads, both at 10.5 ms per output token. One generates twice as many tokens as the other. Only one of them meets my SLO, and it's the one with the longer output.
+I ran Laguna-XS.2 on two H100s with a 500 ms budget for p90 time to first token (TTFT) at 64 concurrent requests. With 500 tokens in and 2,000 out I was getting the first token in 326 ms. Changing the workload to 1,000 tokens in and 1,000 out took that to 547 ms, even though I was generating half as many tokens.
 
-I ran Laguna-XS.2 on two H100s. At 500 tokens in and 2,000 out I was within the 500 ms time to first token (TTFT) budget. At 1,000 in and 1,000 out it took 547 ms to get the first token. Same concurrency, 64.
-
-I also tried INT4. It made decode faster. I already had time to spare on decode.
+I was getting 10.5 ms per output token in both cases with INT4. To understand why only the workload with the longer responses met my service level objective (SLO), I compared how much time I spent waiting for the first token and how quickly I generated the remaining ones across both INT4 and BF16.
 
 ## Setup
 
@@ -26,61 +25,49 @@ I also tried INT4. It made decode faster. I already had time to spare on decode.
 - Load: fixed concurrency at 1, 4, 8, 16, 32 and 64. temperature 0.7, top_k 20, seed 42.
 - SLO: TTFT p90 ≤ 500 ms and TPOT p90 ≤ 40 ms/token.
 
-The full sweep went from 200/200 chat all the way up to 64,000-token prompts, in both precisions. DP=2 won most of it. My read is that without NVLink, anything that has to talk between the GPUs (TP, EP) pays for it over PCIe, and DP never talks. But this post is about one comparison from that sweep.
+I tested both precisions from 200/200 chat up to 64,000-token prompts. DP=2 performed best on most workloads. My read is that TP and EP pay for communication over PCIe without NVLink, whereas the two DP processes run independently.
 
 ## The comparison
 
-INT4, DP=2, concurrency 64:
+I started with INT4 and DP=2 at concurrency 64 and compared p90 time per output token (TPOT) alongside TTFT. I counted throughput as goodput only when both latency targets were met.
 
 | Workload | ISL / OSL | TTFT p90 | TPOT p90 | Meets SLO? |
 |---|---|---|---|---|
 | Balanced | 1000 / 1000 | 547 ms | 10.5 ms | No |
 | Decode-heavy | 500 / 2000 | 326 ms | 10.5 ms | Yes |
 
-Same TPOT. TTFT is the whole difference.
-
-Decode-heavy holds the SLO all the way to concurrency 64 and does 6.11k tokens/s. Balanced falls off after concurrency 32, where it peaks at 3.70k tokens/s of goodput.
+Decode-heavy met the SLO through concurrency 64 and gave me 6.11k tokens/s. Balanced crossed the TTFT limit after concurrency 32, where its goodput peaked at 3.70k tokens/s.
 
 ## Why doesn't a longer output raise TPOT?
 
-A simple model:
+I used the following approximation to reason about TPOT.
 
 `TPOT ≈ decode step time (depends on active batch size) + prefill interference`
 
-A decode step produces one token for every running request. At concurrency 64, both workloads have about the same number of requests decoding at once. A 2,000-token output means a request stays in the batch longer. It doesn't make each step more expensive.
+Each decode step generates one token per running request. With AIPerf keeping 64 requests in flight, I had about the same number decoding at any point in both runs. Generating 2,000 tokens requires more steps per request, but it doesn't by itself make each step take longer.
 
-There's a second reason they match so closely. Each step also has to read every request's KV cache, so context length matters too.
+I also have to read the KV cache for each request. Balanced starts decoding at 1,000 tokens of context and finishes at 2,000, averaging about 1,500. Decode-heavy starts at 500 and finishes at 2,500, which also averages 1,500. On short chat with 200 in and 200 out, the average context was around 300 and TPOT dropped to 9.7 ms.
 
-Think about this. Balanced starts at 1,000 tokens of context and ends at 2,000, so it averages about 1,500 while decoding. Decode-heavy starts at 500 and ends at 2,500. Average: about 1,500. Same.
-
-Short chat backs this up. 200 in, 200 out, average context around 300, and TPOT drops to 9.7 ms. Context does matter a little. It just happens to be the same for these two.
-
-So "OSL doesn't matter for TPOT" is too strong. OSL doesn't directly set TPOT. The active batch size does, with a smaller effect from context length.
-
-One qualification: this is a fixed-concurrency test. AIPerf keeps 64 requests in flight no matter how long each one runs. Under a fixed arrival rate, 2,000-token outputs use a lot more GPU time per request. That means less capacity, deeper queues and eventually higher latency. That cost doesn't show up here.
+I wouldn't generalize this to a fixed arrival rate. A request generating 2,000 tokens occupies the GPU for longer, which can reduce available capacity and increase queueing. Holding concurrency fixed keeps that effect out of this comparison.
 
 ## Why does a longer prompt raise TTFT?
 
 `TTFT ≈ queue wait + prefill + overhead`
 
-At concurrency 64, a new request doesn't land on an idle GPU. It waits for the scheduler, and then the whole prompt has to go through prefill before the first token comes back. Prefill work grows with prompt length.
+At concurrency 64 each new request has to wait for scheduling and go through prefill before I get the first token. Doubling the prompt from 500 to 1,000 tokens increased TTFT from 326 ms to 547 ms. That's a 68% increase, short of 2× since some of the time is independent of prompt length.
 
-Prompt goes from 500 to 1,000 tokens. TTFT goes from 326 ms to 547 ms. That's +68%, not 2×, because part of TTFT doesn't grow with the prompt. But it's enough to cross 500 ms.
-
-So "total tokens" is a misleading way to describe a workload. 1000/1000 and 500/2000 are in the same ballpark. But a prompt token sits on the critical path to the first token. An output token doesn't.
+If I grouped 1000/1000 and 500/2000 by total token count, I'd miss the distinction that mattered for the 500 ms budget. Every input token has to be processed before the first output token arrives.
 
 ## INT4 doesn't help where it counts
 
-Now the same comparison in BF16:
+I repeated the comparison with BF16 to see how much of that 547 ms depended on precision.
 
 | Workload | ISL / OSL | TTFT p90 | TPOT p90 | Meets SLO? |
 |---|---|---|---|---|
 | Balanced | 1000 / 1000 | 290 ms | 15.7 ms | Yes |
 | Decode-heavy | 500 / 2000 | 245 ms | 15.9 ms | Yes |
 
-BF16 decodes slower (15.7 vs 10.5 ms/token) but gets to the first token much faster (290 vs 547 ms). Both workloads meet the SLO at concurrency 64, and Balanced does 4.14k tokens/s of goodput against INT4's 3.70k.
-
-That isn't a one-off. Here's the whole sweep at concurrency 64, best topology for each metric:
+On Balanced, switching to BF16 increased TPOT from 10.5 to 15.7 ms/token but reduced TTFT from 547 to 290 ms. Both workloads now met the SLO at concurrency 64, and Balanced reached 4.14k tokens/s of goodput compared to 3.70k with INT4. I then compared the best topology for each metric across the full sweep at concurrency 64.
 
 | Workload | ISL / OSL | TTFT p90 (INT4 / BF16) | Throughput (INT4 / BF16) |
 |---|---|---|---|
@@ -92,27 +79,18 @@ That isn't a one-off. Here's the whole sweep at concurrency 64, best topology fo
 | Extreme prefill | 16000 / 100 | 2.46 / 1.16 s | 1.03k / 841 tok/s |
 | Ultra prefill | 64000 / 100 | 59.8 / 56.4 s | 69.6 / 75.6 tok/s |
 
-BF16 has the lower TTFT on every single shape. INT4 wins throughput by 40–50% where there's plenty of decode. On prefill-heavy (6000/100) that drops to 8%. At 64,000-token prompts BF16 wins outright.
+BF16 had lower TTFT on every shape I tested. INT4 improved throughput by 40–50% on workloads with substantial decode, but the gain dropped to 8% on prefill-heavy (6000/100). At 64,000-token prompts BF16 also had higher throughput.
 
-Put the SLO on top and it gets clearer. INT4 wins goodput on short chat and decode-heavy. BF16 wins it on Balanced, mixed long-context (967 vs 619 tokens/s) and extreme prefill. Prefill-heavy is basically a tie (426 vs 414). Once prompts get past about 1,000 tokens, the quantized model is no better, and usually worse.
+Once I applied the SLO, INT4 gave me higher goodput on short chat and decode-heavy. BF16 did better on Balanced, mixed long-context (967 vs 619 tokens/s) and extreme prefill. On prefill-heavy the two were close (426 vs 414 tokens/s). Once prompts exceeded about 1,000 tokens, I generally got the same or lower goodput with INT4.
 
-My read is that H100 has no 4-bit tensor cores. It does FP8, INT8, FP16 and BF16 natively, but not INT4. So INT4 weights have to be unpacked to a higher precision before the matmuls run.
+My interpretation is that the difference comes from how INT4 weights are used on H100. Its tensor cores support FP8, INT8, FP16 and BF16 natively, so the 4-bit weights in this path have to be unpacked to a higher precision for the matrix multiplications.
 
-1. Decode: memory-bound. Each step has to read the weights (for an MoE, every expert the batch touches) just to produce one token per request. Reading far fewer bytes is a big win, and that's where the 10.5 vs 15.7 ms/token comes from.
-2. Prefill: compute-bound. The matmuls are big enough that memory isn't the limit, and they still run at 8- or 16-bit speed. The unpacking is just extra work on the critical path, so TTFT gets worse, not better.
-
-And look at where the headroom was. The TPOT budget was 40 ms and the actual numbers were 10–16 ms. TTFT was the constraint that mattered. INT4 sped up the metric that had room to spare and slowed down the one that didn't.
-
-So on H100, 4-bit quantization is a decode optimization. If your SLO is bound by TTFT, it can cost you.
+During memory-bound decode I save bandwidth reading the weights for every expert the batch uses. During compute-bound prefill the larger matrix multiplications still run at 8- or 16-bit precision and I pay the unpacking cost before the first token. I was already getting 10–16 ms per token against a 40 ms budget, so improving decode further didn't help me meet the TTFT target.
 
 ## Why I want to run this on Blackwell
 
-This is exactly the gap Blackwell is supposed to close. Its tensor cores support NVFP4 natively, for both weights and activations. So a 4-bit model doesn't have to unpack its way through prefill. The matmuls themselves can run in 4-bit.
-
-If that holds up, quantization stops being decode-only. You'd keep the 4-bit decode speed and get faster prefill too, instead of paying for it in TTFT.
-
-I'd rerun the same prompt lengths at the same concurrency and see where P90 TTFT crosses 500 ms. That's the number I need to compare.
+Blackwell supports NVFP4 natively for weights and activations. I'd like to repeat the sweep at the same prompt lengths and concurrency to see whether 4-bit inference can also improve prefill there. I'd compare the prompt length at which p90 TTFT crosses 500 ms.
 
 ## What I took away
 
-For this test I need to keep the input and output counts separate. Both runs gave me 10.5 ms per output token. Only one met the SLO.
+I now specify input and output lengths separately when reporting goodput. In this comparison, both runs gave me 10.5 ms per output token, but doubling the prompt was enough to put one of them over the first-token budget.

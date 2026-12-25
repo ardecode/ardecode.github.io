@@ -9,23 +9,18 @@ image: "/assets/img/share/hugepages-cpu-inference.png"
 image_alt: "10x fewer · TLB misses. Throughput rose 2.5%."
 read_next: ["vllm-cpu-backend-bugs", "damon-reclaim-min-age"]
 last_modified_at: "2026-12-24T12:55:00-08:00"
+excerpt: "I measured up to 10x fewer TLB misses with hugepages on Granite Rapids, which translated to about 2.5% more tokens per second in vLLM."
 ---
 
-**10x fewer TLB misses. 2.5% more tokens per second.** That's what turning on hugepages did for vLLM on a Granite Rapids CPU.
+In the [Granite Rapids runs]({% post_url 2026-11-04-vllm-cpu-inference-granite-rapids %}) I had allocated 35 GiB for vLLM's KV cache. Since decode on this workload was memory-bound, I wanted to measure how much time I could save using hugepages for large allocations.
 
-After the [last post]({% post_url 2026-11-04-vllm-cpu-inference-granite-rapids %}) I kept wondering if hugepages would help CPU inference. Decode on a CPU is memory-bound, and the KV cache is a 35 GiB buffer. So I tested it.
-
-With `madvise` I got 2.4 to 2.6% more tokens/s. Inter-token latency dropped by about the same amount. Time to first token was within 1% across the runs.
-
-I could have left the Ubuntu image alone. It already had `madvise` set. Switching to `always` gave me about the same numbers.
+I measured up to **10x fewer TLB misses and about 2.5% more tokens per second**. Throughput improved by 2.4 to 2.6% across `madvise` and `always`, with a similar reduction in inter-token latency. Time to first token stayed within 1%. The Ubuntu image already used `madvise`, so switching the entire machine to `always` bought me very little.
 
 > **Update, 14 Nov 2026:** The `KMP_BLOCKTIME=0` in this setup never reached the vLLM worker. With `auto` binding, v0.20.0 writes `KMP_BLOCKTIME=1` into the worker whatever you export. Every run here had the same value, so the hugepage comparison still holds. But the absolute numbers are for `KMP_BLOCKTIME=1`, not 0. Details in [the follow-up post]({% post_url 2026-11-14-vllm-cpu-backend-bugs %}).
 
 ## Why hugepages might matter
 
-Every memory access goes through a virtual-to-physical address translation. The CPU caches recent translations in the TLB. With normal 4 KiB pages, the TLB covers a few MB of memory. With 2 MiB hugepages it covers a few GB.
-
-Now think about one decode step for 32 users at about 2,200 tokens of context each:
+The CPU caches virtual-to-physical address translations in the translation lookaside buffer (TLB). With 4 KiB pages that cache covers a few MB of memory, compared to a few GB with 2 MiB hugepages. I estimated how much memory I'd touch in one decode step with 32 users at about 2,200 tokens of context each.
 
 ```
 KV per token:  2 × 28 layers × 8 KV heads × 128 head dim × 2 bytes = 114,688 bytes
@@ -33,13 +28,11 @@ KV per step:   32 × ~2,200 × 114,688 bytes ≈ 8 GB
 Weights:       7.2 GB
 ```
 
-About 15 GB read per step, spread over tens of GB of memory. With 4 KiB pages that's millions of pages. A TLB miss means a page walk, and a page walk means more memory reads before the real read can start.
-
-That's the theory. Here's what happened.
+I was reading about 15 GB per step across millions of 4 KiB pages. When the CPU can't find a cached translation it has to walk the page tables, which can add memory reads to an already memory-bound workload.
 
 ## Setup
 
-I don't have a Xeon to test on, so I rented one.
+I rented a Granite Rapids instance on AWS for this comparison.
 
 - AWS `c8i.16xlarge` in us-east-2: Intel Xeon 6975P-C (Granite Rapids), 1 socket, 32 cores / 64 vCPUs, 123 GiB RAM. Ubuntu 24.04, kernel 7.0.
 - vLLM v0.20.0 CPU image in Docker, pinned to 32 vCPUs (cores 1–16 and their SMT siblings), core 0 left out.
@@ -58,11 +51,7 @@ I kept vLLM and AIPerf on separate physical cores. On this VM, CPU N and CPU N+3
 | AIPerf (`taskset -c`) | 17–31, 49–63 | 17–31 |
 | OS only | 0, 32 | 0 |
 
-They still share the socket's L3 cache and memory bandwidth. AIPerf's traffic is light, and it's the same in every run, so it can't favour one THP setting.
-
-Every run got a fresh vLLM container, with the page cache dropped and memory compacted first, so the hugepage setting applied from the first allocation.
-
-The only thing that changed between runs was the kernel's transparent hugepage (THP) setting:
+AIPerf and vLLM still shared the socket's L3 cache and memory bandwidth. I kept the client load fixed, dropped the page cache and compacted memory before starting a fresh vLLM container for each run. This let me apply the kernel's transparent hugepage (THP) setting from the first allocation.
 
 | Setting | `enabled` | `defrag` | What it means |
 |---|---|---|---|
@@ -70,11 +59,11 @@ The only thing that changed between runs was the kernel's transparent hugepage (
 | madvise | madvise | defer+madvise | Hugepages only for memory that asks for them |
 | always | always | defer+madvise | Hugepages for any large enough anonymous memory |
 
-Three repeats each, nine runs in total. The order rotated every repeat, so slow drift on the machine couldn't favour one setting.
+I ran each setting three times, rotating the order across the nine runs to reduce the effect of any drift on the machine.
 
 ## Results
 
-Mean of three runs, with the min–max range for throughput:
+I averaged the three runs for each setting and included the minimum and maximum throughput so I could compare the variation across runs with the change between settings.
 
 | THP | Throughput | ITL P50 | TTFT P50 | TTFT P95 | Req latency P95 |
 |---|---|---|---|---|---|
@@ -82,7 +71,7 @@ Mean of three runs, with the min–max range for throughput:
 | madvise | 131.5 tok/s (131.4–131.7) | 231.0 ms | 2.97 s | 16.02 s | 75.5 s |
 | always | 131.8 tok/s (131.4–132.4) | 230.6 ms | 2.98 s | 15.97 s | 75.3 s |
 
-And what was going on underneath:
+I also checked how much of the allocation actually used hugepages and how often the CPU missed in the TLB.
 
 | THP | Memory on hugepages | dTLB misses per 1,000 instructions |
 |---|---|---|
@@ -94,23 +83,18 @@ Memory on hugepages is `AnonHugePages` from `/proc/<pid>/smaps_rollup`, summed o
 
 ## What the numbers say
 
-1. Hugepages were actually used: 92% of vLLM's memory with `madvise`, 97% with `always`. If you turn THP on and don't check `AnonHugePages`, you don't know this.
-2. TLB misses dropped 8 to 10x: from 0.62 per 1,000 instructions to 0.06–0.08.
-3. Throughput went up 2.4% (`madvise`) and 2.6% (`always`): the three `never` runs sit at 128.1–128.6 tok/s, and all six hugepage runs sit at 131.4–132.4. No overlap.
-4. ITL went down by the same amount: 236.7 ms to about 231 ms. Request latency P95 dropped 2.2 to 2.6%, which is mostly the ITL change carried over 256 output tokens.
-5. TTFT didn't move: P50 and P95 are within 1% across all three settings.
-6. `madvise` and `always` are the same within noise.
+With `madvise`, 92% of vLLM's memory was on hugepages compared to 97% with `always`. I checked `AnonHugePages` because enabling THP alone doesn't tell me how much memory the kernel backed with hugepages. TLB misses dropped from 0.62 per 1,000 instructions to 0.06–0.08, an 8 to 10x reduction.
+
+Across the three `never` runs I measured 128.1–128.6 tok/s. All six hugepage runs were in the range of 131.4–132.4 tok/s, with a 2.4% improvement for `madvise` and 2.6% for `always`. The difference between those two settings was within run-to-run variation.
+
+ITL dropped from 236.7 ms to about 231 ms. Over 256 output tokens that accounted for most of the 2.2 to 2.6% improvement in P95 request latency. Both P50 and P95 TTFT stayed within 1% across the three settings.
 
 ## Why so small?
 
-Because TLB misses were already rare. 0.62 per 1,000 instructions is low. Even if every miss cost a full page walk, that's not much of the total time. Cutting it by 10x can only give back what it was costing, and it wasn't costing much.
-
-TTFT here is mostly queueing plus prefill. Prefill is big matrix multiplies on AMX, which is compute-bound. Decode is the memory-bound part, and that's where the 2.5% shows up.
+I started with 0.62 TLB misses per 1,000 instructions. A 10x drop in that count tells me how many misses I avoided, but it doesn't tell me how long the CPU was stalled waiting for translations. The 2.5% improvement showed up during memory-bound decode. TTFT here was mostly queueing and prefill, where the large matrix multiplications on AMX were compute-bound.
 
 ## Does every workload get 2.5%?
 
-By token count, this workload is prefill-heavy: 2,048 in, 256 out. But by time it's decode-heavy. A request waited about 16 s for its first token at P95, then spent about 255 × 231 ms ≈ 59 s generating. Most of the time was decode, so most of the 2.5% reached the user. Request latency P95 dropped 2.2 to 2.6%.
+With 2,048 tokens in and 256 out, I processed far more tokens during prefill but spent most of the time decoding. At P95 I waited about 16 s for the first token. The remaining tokens took about 255 × 231 ms ≈ 59 s to generate. That explains why the 2.5% throughput improvement translated into a 2.2 to 2.6% reduction in P95 request latency.
 
-1. Time mostly in decode (chat, long answers, long summaries): expect close to the full 2.5% end to end.
-2. Time mostly in prefill (long prompts with short answers, like classification, extraction or scoring): expect close to nothing. TTFT didn't move in any run.
-3. Longer contexts: more KV read per decode step, spread over more memory. TLB pressure could go up, and the gain with it. My read, not tested.
+I'd expect a similar benefit for long answers and summaries where decode dominates. For classification or extraction with a long prompt and a short response, I'd expect very little given how little TTFT moved. Longer contexts would increase the amount of KV cache read per step and could increase TLB pressure. I haven't tested that yet.

@@ -9,19 +9,16 @@ image: "/assets/img/share/vllm-cpu-inference-granite-rapids.png"
 image_alt: "620 tokens/s · 32 vCPUs and 128 concurrent users"
 read_next: ["hugepages-cpu-inference", "vllm-cpu-backend-bugs"]
 last_modified_at: "2026-12-24T12:55:00-08:00"
+excerpt: "I got 620 tokens/s on 32 Granite Rapids vCPUs with 128 users, which worked out to less than 5 tokens/s per user."
 ---
 
-I got 620 output tokens/s running a 3B model on 32 Granite Rapids vCPUs. That's with 128 concurrent users in vLLM.
+I was getting 620 output tokens/s running a 3B model in vLLM on 32 Granite Rapids vCPUs. I had 128 concurrent users, each sending about 2,048 tokens and generating 256. Dividing 620 by 128 gives me less than 5 tokens/s per user, with a P95 time to first token (TTFT) of 4.7 seconds.
 
-Divide 620 by 128. That's less than 5 tokens/s per user. And P95 time to first token (TTFT) was 4.7 seconds. For chat I'd stick to 64 users.
+For summarization I could live with that since 95% of requests finished in about 31 seconds. For chat I wanted to see how much I could bring down TTFT at 64 users and what I'd give up in throughput.
 
-At 64 users I actually lost throughput tuning vLLM. The defaults gave me 581 tokens/s. With the settings I tried I got 548 to 554. But P95 TTFT went from 2 seconds to 1.6–1.8 seconds.
+At 64 users the defaults gave me 581 tokens/s with a P95 TTFT of 2 seconds. With the settings I ended up using, throughput dropped to 548 to 554 tokens/s and P95 TTFT came down to 1.6–1.8 seconds. Across the 10 runs the largest differences I saw involved KV cache capacity, prompt chunking and CPU affinity.
 
-I ran the same workload throughout, about 2,048 input tokens and 256 output tokens per request. For summarization I could live with 128 users. 95% of those requests finished in about 31 seconds.
-
-The biggest differences in the 10 runs came from how much room I gave the KV cache, how I split the prompt and which cores the threads ran on.
-
-> **Update, 14 Nov 2026:** The `KMP_BLOCKTIME=0` in this post never reached the process that runs the model. When vLLM binds threads to CPUs, which it did in every run here, v0.20.0 writes its own `KMP_BLOCKTIME=1`, `KMP_AFFINITY` and `OMP_NUM_THREADS` into the worker, whatever you export. So the "blocktime 0" in RUN-07, 09 and 10 was really 1 ms, the same as every other run, and section 4 compares a config with itself. The other findings don't depend on it. Details in [the follow-up post]({% post_url 2026-11-14-vllm-cpu-backend-bugs %}).
+> **Update, 14 Nov 2026:** The `KMP_BLOCKTIME=0` in this post never reached the process that runs the model. When vLLM binds threads to CPUs, as it did in the completed runs, v0.20.0 writes its own `KMP_BLOCKTIME=1`, `KMP_AFFINITY` and `OMP_NUM_THREADS` into the worker, whatever you export. RUN-07, 09 and 10 therefore used 1 ms, the same as the baseline. The comparison in section 4 measures run-to-run variation. The other findings don't depend on it. Details in [the follow-up post]({% post_url 2026-11-14-vllm-cpu-backend-bugs %}).
 
 ## Setup
 
@@ -49,54 +46,40 @@ RUN-01 is the vanilla deployment. "KV" is `VLLM_CPU_KVCACHE_SPACE` in GiB, "seqs
 | 09 | 128 | KV=35, seqs=128, batched=2048, blocktime 0 | **620.04 tok/s** | 1,702.4 ms | 4,726.1 ms | 30.75 s |
 | 10 | 64 | same config as 09 | 548.18 tok/s | 948.3 ms | 1,808.1 ms | 16.91 s |
 
-Now let's go through what each change did.
+I used RUN-02 as the starting point for most of the individual comparisons since I changed several settings going from RUN-01 to RUN-02.
 
 ## 1. Give the KV cache enough room
 
-On the CPU backend, vLLM doesn't size the KV cache from free memory like it does on a GPU. You tell it with `VLLM_CPU_KVCACHE_SPACE`, in GiB. The baseline had 4.
-
-Is 4 GiB enough for 64 users? Think about this. Bytes of KV per token:
+On the CPU backend I specify the KV cache size in GiB with `VLLM_CPU_KVCACHE_SPACE`. The baseline used 4 GiB. To estimate how many of my 64 requests would fit, I first calculated how many bytes of KV cache the model needs per token.
 
 ```
 2 (K and V) × 28 layers × 8 KV heads × 128 head dim × 2 bytes = 114,688 bytes
 ```
 
-One request at 2048 + 256 = 2304 tokens is 2304 × 114,688 bytes, which is exactly 252 MiB. 4 GiB holds 16 of those. Leave about 10% for fragmentation and it's 14.
+At 2048 + 256 = 2304 tokens per request I need 2304 × 114,688 bytes, or exactly 252 MiB. I can fit 16 such requests in 4 GiB, or about 14 allowing 10% for fragmentation. With 64 streams competing for those 14 slots, vLLM can end up preempting requests and recomputing their prefill.
 
-14 slots for 64 streams. So the scheduler keeps preempting running requests and recomputing their prefill later. P95 TTFT went past 2 seconds.
-
-At 20 GiB (RUN-02), P95 TTFT dropped from 2,003 ms to 1,605 ms, **−19.9%**.
-
-But be careful with that comparison. RUN-01 to RUN-02 also changed `max-num-seqs` (256 to 64) and `max-num-batched-tokens` (default to 2048). And RUN-01 actually had higher throughput and a better median TTFT. The tail is what got fixed.
+In RUN-02 I increased the allocation to 20 GiB and P95 TTFT dropped from 2,003 ms to 1,605 ms (**−19.9%**). I also changed `max-num-seqs` from 256 to 64 and `max-num-batched-tokens` from the default to 2048, so I can't attribute that entire improvement to cache capacity. RUN-01 still gave me higher throughput and a lower median TTFT.
 
 ## 2. Don't slice the prompt
 
-`--max-num-batched-tokens` caps how many tokens go through one engine step. If a prompt is longer than that, chunked prefill splits it across steps.
+With chunked prefill, `--max-num-batched-tokens` limits how much of a prompt can go through in one engine step. Splitting a long prompt lets the scheduler interleave it with ongoing decode requests. I wanted to measure what that cost on this CPU.
 
-On a GPU that's usually what you want. Long prompts stop blocking everyone else's decode. On this CPU it hurt.
-
-The clean comparison is RUN-02 vs RUN-05. Same everything, except batched tokens went from 2048 to the default (512 in this build, so four slices per prompt):
+Between RUN-02 and RUN-05 the only setting I changed was the token budget, from 2048 to the default of 512 in this build. Each prompt now took four slices.
 
 - Throughput: 547 → 516 tok/s (−5.6%)
 - P95 TTFT: 1,605 → 2,990 ms (+86%)
 
-RUN-03 (1024, two slices) landed in the same place, 2,919 ms. It also changed seqs to 128, so I don't treat it as a clean data point.
+At 1024 tokens per step in RUN-03, two slices gave me a similar P95 TTFT of 2,919 ms, though I also raised the sequence limit to 128 in that run.
 
-My read is that every engine step on the CPU is a set of OpenMP parallel regions with barriers, and AMX GEMMs that are most efficient on big tiles. Four steps of 512 tokens pay that fixed cost four times and run smaller matrices each time. I didn't profile this, so treat it as a hypothesis.
+My hypothesis is that splitting the prompt into four steps of 512 tokens incurs the OpenMP synchronization cost four times and gives AMX smaller matrices to work with at each step. I didn't profile the barriers or the GEMMs to separate those costs.
 
 ## 3. Don't let in more sequences than you can serve
 
-RUN-04 is RUN-02 with `--max-num-seqs` at 256 instead of 64. Only 64 users, so how much can it matter?
-
-A lot. P95 TTFT 1,605 → 3,054 ms (+90%).
-
-I don't have a good explanation for this one. With 64 users, a cap of 256 shouldn't let more than 64 in at once. But that's what the run showed, so I set `max-num-seqs` to my real concurrency and moved on.
+In RUN-04 I raised `--max-num-seqs` from 64 to 256, keeping everything else from RUN-02 the same. With only 64 users I wouldn't expect the higher limit to change the number of requests admitted, yet P95 TTFT went from 1,605 to 3,054 ms (+90%). I kept `max-num-seqs` at the actual concurrency for this workload. I still don't have an explanation for the difference.
 
 <h2 id="4-kmp_blocktime0-is-not-the-hero">4. Both runs used the same KMP_BLOCKTIME</h2>
 
-Intel OpenMP keeps worker threads spinning for a while after a parallel region ends (`KMP_BLOCKTIME`, 200 ms by default), so they're ready for the next one. In a pod with a hard 32-vCPU quota, that spinning eats into the same quota the HTTP server and the asyncio loop need. Setting it to 0 makes workers sleep right away.
-
-It shows up in most CPU tuning advice. So did it help? Here's RUN-02 vs RUN-07, where that's the only change:
+Intel OpenMP keeps workers spinning after a parallel region ends for up to `KMP_BLOCKTIME` (200 ms by default). Under a hard 32-vCPU quota those cycles come out of the same budget as the HTTP server and asyncio loop. I exported a value of 0 in RUN-07 to put workers to sleep immediately and compared it with RUN-02.
 
 | | RUN-02 | RUN-07 (`KMP_BLOCKTIME=0`) |
 |---|---|---|
@@ -104,35 +87,25 @@ It shows up in most CPU tuning advice. So did it help? Here's RUN-02 vs RUN-07, 
 | TTFT P50 | 670.7 ms | 776.9 ms |
 | TTFT P95 | 1,604.7 ms | 1,816.2 ms (+13%) |
 
-Throughput up 1%. Tail TTFT worse. I kept it in the final config because it makes sense in a CPU quota, but from one run each I can't say it did anything. That's noise until I repeat it.
-
-> **Update:** It was noise, but not for the reason I thought. vLLM replaced `KMP_BLOCKTIME=0` with `1` in the worker, so both runs used 1 ms, not 200 ms and 0 ms. This table is two runs of the same setting, and the 13% gap in P95 TTFT is run-to-run variation. Whether `KMP_BLOCKTIME=0` helps under a CPU quota is still untested.
+> **Update** I measured 1% higher throughput and 13% worse P95 TTFT. When I checked the worker settings later, I found vLLM had replaced `KMP_BLOCKTIME=0` with `1`. Both runs used 1 ms, so the difference is run-to-run variation. I still haven't measured the comparison I intended to make between 200 ms and 0 ms or established whether `KMP_BLOCKTIME=0` helps under a CPU quota.
 
 ## 5. Stay off core 0
 
-RUN-06 tried the textbook pinning, `KMP_AFFINITY` and `OMP_PROC_BIND`. The server hung during the warmup GEMM and never came up. My guess is the affinity masks fought with the cgroup CPU quota, but I didn't dig in.
+In RUN-06 I set `KMP_AFFINITY` and `OMP_PROC_BIND`. The server hung during the warmup GEMM. I initially suspected an interaction between affinity and the cgroup CPU quota, but didn't isolate the cause.
 
-> **Update:** I don't remember if vLLM's binding was on for this run. If it was, as in RUN-02, vLLM replaced my `KMP_AFFINITY` with its own, and the worker got vLLM's affinity plus my `OMP_PROC_BIND`. If it was off, both of mine reached the worker. Either way, I still don't know what hung.
+> **Update:** I couldn't confirm whether binding was enabled for RUN-06, which hung before I could collect results. If it was, as in RUN-02, vLLM replaced my `KMP_AFFINITY` with its own, and the worker got vLLM's affinity plus my `OMP_PROC_BIND`. If it was off, both of mine reached the worker. Either way, I still don't know what hung.
 
-So for RUN-08 I used vLLM's own knob instead: `VLLM_CPU_OMP_THREADS_BIND="0-30"`, 31 threads on physical cores 0–30 of socket 0. Looks like the cleanest choice.
+For RUN-08 I used `VLLM_CPU_OMP_THREADS_BIND="0-30"` to pin 31 threads to physical cores 0–30 on socket 0. With `auto`, vLLM had picked CPUs 64–94, the SMT siblings of those same cores.
 
-Throughput didn't move (553 vs 553 tok/s). P95 TTFT went from 1,816 ms to 2,967 ms. **+63%.**
+I measured identical throughput (553 vs 553 tok/s), but P95 TTFT increased from 1,816 ms to 2,967 ms (**+63%**). One difference worth checking is the work Linux schedules on CPU 0, including timer ticks, network softirqs (`ksoftirqd`) and containerd I/O. If the worker on CPU 0 gets interrupted, the other 30 threads can end up waiting at the next barrier.
 
-What was vLLM doing on its own? With the default `auto`, it had put the threads on CPUs 64–94. Those are the SMT siblings of 0–30, still socket 0.
-
-My guess is CPU 0. On Linux a lot of housekeeping can land on CPU 0, including timer ticks, network softirqs (`ksoftirqd`), containerd I/O. Put one OpenMP worker there and every time it gets interrupted, the other 30 wait for it at the next barrier. One slow thread sets the pace for the whole GEMM.
-
-I didn't check `/proc/interrupts` to confirm it, so this is the likely cause, not a measured one. But the +63% is measured.
-
-Leave binding on `auto`, or if you pin, keep CPU 0 out of the set.
+I didn't collect `/proc/interrupts` to verify that explanation. Given the +63% I measured, I'd keep `auto` on this machine and test a binding that excludes CPU 0 before pinning manually.
 
 ## 64 users or 128?
 
-RUN-09 took the same box to 128 users with a 35 GiB KV cache and `max-num-seqs=128`. Best throughput of the series, 620 tok/s.
+With a 35 GiB KV cache and `max-num-seqs=128` in RUN-09 I reached 620 tok/s at 128 users. I reused that configuration at 64 users in RUN-10 to see if I could serve both loads without redeploying.
 
-Then RUN-10 ran that exact config at 64 users. Same P95 TTFT as RUN-07 (1,808 vs 1,816 ms), 1% lower throughput. P50 was higher (948 vs 777 ms). So one config works for both loads, and you don't have to redeploy when traffic changes.
-
-What do 128 users pay for that 12% extra throughput?
+Compared with RUN-07 at 64 users, P95 TTFT was similar (1,808 vs 1,816 ms), throughput was 1% lower and P50 was higher (948 vs 777 ms). I then compared RUN-09 and RUN-10 to see what the additional 12% aggregate throughput at 128 users cost each user.
 
 | | 64 users (RUN-07) | 128 users (RUN-09) |
 |---|---|---|
@@ -143,13 +116,11 @@ What do 128 users pay for that 12% extra throughput?
 | P95 request latency, 256 tokens out | 16.77 s | 30.75 s |
 | Failed requests | 0 | 0 |
 
-The per-user speed is derived, throughput divided by users, not a measured ITL.
-
-My read: 64 for anything a person is watching. P95 TTFT under 2 s and 8+ tokens per second is fine for chat. 128 for batch jobs, RAG ingestion, summarization, where nobody is waiting on the first token and total throughput is what you pay for.
+I calculated the per-user rate by dividing throughput by concurrency. I didn't measure ITL here. For chat I'd run at 64 users to get P95 TTFT under 2 s and 8+ tokens per second per user. For batch summarization or RAG ingestion I'd use 128 if aggregate throughput mattered more than first-token latency.
 
 ## Sizing it for another model
 
-The same arithmetic works for any model and quota.
+For a different model I'd start with the dimensions in its configuration and work out how much of the pod's memory budget I can allocate to the KV cache.
 
 1. KV per token: `2 × layers × kv_heads × head_dim × dtype_bytes`, from the model's `config.json`.
 2. KV cache: `ceil(users × (ISL + OSL) × kv_per_token × 1.10 / 1024³)` GiB.
@@ -164,7 +135,7 @@ For this model at 2048/256:
 - 128 users: 128 × 252 MiB × 1.1 = 34.7 GiB, so 35.
 - Memory at 128 users: 7.2 + 6 + 35 = 48.2 GiB. 15.8 GiB of headroom under 64.
 
-The 6 GiB runtime number (PyTorch allocator, oneDNN scratchpads, AMX buffers) is an estimate, not a formula.
+I estimated 6 GiB for the PyTorch allocator, oneDNN scratchpads and AMX buffers. I'd measure that again if I changed the model or runtime.
 
 ## The config
 
@@ -198,8 +169,4 @@ Plus a `nodeSelector` on `feature.node.kubernetes.io/cpu-cpuid.AMXBF16: "true"` 
 
 ## What I'd do next time
 
-1. KV cache first: do the math before the first run. 4 GiB for 64 long-prompt users was never going to work.
-2. Batched tokens at least ISL: on CPU, slicing the prompt cost 86% on tail TTFT.
-3. `max-num-seqs` equal to real concurrency: 256 on 32 cores doubled P95 TTFT.
-4. No threads on CPU 0: leave binding to vLLM, or exclude 0 yourself.
-5. Repeat runs: some of these deltas (`KMP_BLOCKTIME`) are inside what one run can tell you.
+I'd first size the cache for the actual prompt and response lengths. With 64 users I was well over the 4 GiB baseline. I'd then give the scheduler room for a full prompt since splitting it increased tail TTFT by 86% here. I'd set `max-num-seqs` to the expected concurrency and repeat the comparison with 256 on 32 cores to check whether P95 TTFT doubles again. For affinity I'd start with CPU 0 excluded and verify the worker's effective settings, including `KMP_BLOCKTIME`, before collecting any timings.
